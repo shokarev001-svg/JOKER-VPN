@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily JOKER SHIELD database backup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target
