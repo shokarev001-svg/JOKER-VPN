@@ -35,3 +35,11 @@ Participant alias; APK version; Android version; Wi-Fi/mobile; local timestamp; 
 ## Current known blockers
 
 Prior Android manual fingerprint change restored connectivity. Source change and regression tests committed. Raw core JSON logging removed; complete leakage review still pending. Network handover fix and five unit tests committed. New CI results and physical-device verification pending. A previous debug job failed resolving the Kotlin plugin; same dependency version was used in a previously successful build, so do not blindly downgrade. Check fresh run results before changing dependencies.
+
+## Evidence update — 6 December 2026 (operator screenshots)
+
+- Signed APK build b27e2ef82a59c894472a7fb50966009baf904859: GitHub Actions run 47523861064 succeeded including tests and certificate verification. Operator installed the APK and demonstrated Wi-Fi and cellular connectivity, with reported delay 195–252 ms. Complete loss and duplicate import tests still outstanding.
+- Both addresses are allocated to the same VPS. Reserve manually tested: app displayed successful connection, and VPS captured incoming TCP packets on reserve address. Netplan overlay generated successfully; persistence through reboot not tested. No automatic failover yet and no independent host redundancy.
+- SHIELD deployed from afca6761707591733b030a0bf16cc5a17bbd4913. Five monitor unit tests passed on VPS, both timers active, initial protected backup created. Visible health checks passed, one active subscription, memory available 444 MiB, load 0.19, disk free 69.6%. Local TCP and API health are not external VPN end-to-end checks; notification delivery and backup restore remain unverified.
+- No test participant keys issued yet. Keep release gate pending until missing checks are recorded, especially credential rotation, expiry/closeout, privacy/legal review and backup restoration.
+- Official-only feature: JOKER BONUS referral program, see JOKER_BONUS.md. No bonus credits or payments in beta.
