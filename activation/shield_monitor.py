@@ -1,5 +1,6 @@
 """Local JOKER health checks and protected SQLite backups. No traffic logging."""
 import argparse
+import contextlib
 import datetime
 import http.client
 import json
@@ -53,7 +54,7 @@ def api(host, port, tls=False):
 
 
 def db_counts(path=DB):
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3) as db:
+    with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
         return db.execute("SELECT COUNT(*) FROM members WHERE expires > ?", (int(time.time()),)).fetchone()[0]
 
 
