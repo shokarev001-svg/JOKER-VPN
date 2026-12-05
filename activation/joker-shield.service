@@ -1,0 +1,15 @@
+[Unit]
+Description=JOKER SHIELD local health checks
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/joker-shield/shield_monitor.py health --recover
+StateDirectory=joker-shield
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=120
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
