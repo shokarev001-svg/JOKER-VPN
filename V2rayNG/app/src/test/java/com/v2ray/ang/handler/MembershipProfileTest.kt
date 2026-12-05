@@ -24,7 +24,7 @@ class MembershipProfileTest {
         assertEquals("443", profile.serverPort)
         assertEquals("reality", profile.security)
         assertEquals("xtls-rprx-vision", profile.flow)
-        assertEquals("chrome", profile.fingerPrint)
+        assertEquals("firefox", profile.fingerPrint)
         assertEquals(false, profile.insecure)
         assertEquals("none", profile.method)
         assertEquals("JOKER", profile.remarks)
