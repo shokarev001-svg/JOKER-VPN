@@ -49,7 +49,7 @@ internal object MembershipPayload {
         return Result(membership, ProfileItem(
             configType = EConfigType.VLESS, remarks = profileName,
             server = host, serverPort = port.toString(), password = identity, method = "none",
-            network = "tcp", security = "reality", sni = sni, fingerPrint = "chrome",
+            network = "tcp", security = "reality", sni = sni, fingerPrint = "firefox",
             publicKey = publicKey, shortId = shortId, flow = flow, insecure = false,
         ))
     }
