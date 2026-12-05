@@ -32,9 +32,9 @@ class NetworkMonitor(
         const val HANDOVER_DEBOUNCE_MS = 1000L
     }
 
-    private var upstream: Network? = null
+    private val upstream = UpstreamTracker<Network>()
     private var handoverJob: Job? = null
-    private var registered = false
+    @Volatile private var registered = false
 
     /**
      * Unfortunately registerDefaultNetworkCallback is going to return our VPN interface:
@@ -55,20 +55,22 @@ class NetworkMonitor(
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            val previous = upstream
-            upstream = network
+            if (!registered) return
+            val reconnect = upstream.available(network)
             onUnderlyingNetworksChanged(arrayOf(network))
-            if (previous != null && previous != network) {
-                scheduleHandover(network)
-            }
+            if (reconnect) scheduleHandover(network)
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            // it's a good idea to refresh capabilities
-            onUnderlyingNetworksChanged(arrayOf(network))
+            if (registered && upstream.isCurrent(network)) {
+                onUnderlyingNetworksChanged(arrayOf(network))
+            }
         }
 
         override fun onLost(network: Network) {
+            if (!registered || !upstream.lost(network)) return
+            handoverJob?.cancel()
+            handoverJob = null
             onUnderlyingNetworksChanged(null)
         }
     }
@@ -79,9 +81,11 @@ class NetworkMonitor(
     fun register() {
         if (registered) return
         try {
-            connectivity.requestNetwork(request, callback)
             registered = true
+            connectivity.requestNetwork(request, callback)
         } catch (e: Exception) {
+            registered = false
+            upstream.reset()
             LogUtil.e(AppConfig.TAG, "NetworkMonitor: Failed to request network", e)
         }
     }
@@ -90,11 +94,12 @@ class NetworkMonitor(
      * Stops watching and drops the tracked state. Safe to call more than once.
      */
     fun unregister() {
+        val wasRegistered = registered
+        registered = false
         handoverJob?.cancel()
         handoverJob = null
-        upstream = null
-        if (!registered) return
-        registered = false
+        upstream.reset()
+        if (!wasRegistered) return
         try {
             connectivity.unregisterNetworkCallback(callback)
         } catch (e: Exception) {
@@ -108,12 +113,38 @@ class NetworkMonitor(
         handoverJob = CoroutineScope(Dispatchers.IO).launch {
             try {
                 delay(HANDOVER_DEBOUNCE_MS)
-                onHandover()
+                if (registered && upstream.isCurrent(network)) onHandover()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "NetworkMonitor: Failed to handle upstream change", e)
             }
         }
+    }
+}
+
+/** Tracks the current upstream without retaining a lost network as active. */
+internal class UpstreamTracker<T : Any> {
+    private var current: T? = null
+    private var seen = false
+
+    @Synchronized fun available(network: T): Boolean {
+        val reconnect = seen && current != network
+        current = network
+        seen = true
+        return reconnect
+    }
+
+    @Synchronized fun lost(network: T): Boolean {
+        if (current != network) return false
+        current = null
+        return true
+    }
+
+    @Synchronized fun isCurrent(network: T): Boolean = current == network
+
+    @Synchronized fun reset() {
+        current = null
+        seen = false
     }
 }
