@@ -116,18 +116,21 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', required=True)
     parser.add_argument('--output', default='/etc/joker-activation/vpn-endpoint.json')
-    parser.add_argument('--check', action='store_true', help='Read-only comparison; do not update the endpoint')
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument('--check-health', action='store_true', help='Read-only comparison; exit 3 on mismatch')
+    checks.add_argument('--check', action='store_true', help='Read-only comparison; do not update the endpoint')
     parser.add_argument('--database', default='/var/lib/joker-activation/ledger.sqlite3')
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
         parser.error('Run as administrator')
+    read_only = args.check or args.check_health
     path = Path(args.output)
     temp = None
     try:
         result = subprocess.run(['docker', 'exec', 'amnezia-xray', 'cat', '/opt/amnezia/xray/server.json'],
                                 check=True, text=True, capture_output=True, timeout=15)
         endpoint = public_endpoint(json.loads(result.stdout), args.host, derive_public_key)
-        if args.check:
+        if read_only:
             report = profile_report(endpoint, json.loads(path.read_text()),
                 read_member_rows(args.database),
                 json.loads(Xray().api('inbounduser', ['-tag=joker-vless'])), int(time.time()))
@@ -135,7 +138,7 @@ def main(argv=None):
             for key, value in report.items():
                 display = str(value).lower() if isinstance(value, bool) else str(value)
                 print(key.upper() + '=' + display)
-            return 0
+            return 3 if args.check_health and report['result'] == 'MISMATCH' else 0
         path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as file:
             temp = Path(file.name)
@@ -148,7 +151,7 @@ def main(argv=None):
         print('ENDPOINT_READY')
     except Exception as error:
         # Neither the source configuration nor subprocess exception may be printed.
-        print(('PROFILE_CHECK_FAILED: ' if args.check else 'ENDPOINT_FAILED: ') + type(error).__name__)
+        print(('PROFILE_CHECK_FAILED: ' if read_only else 'ENDPOINT_FAILED: ') + type(error).__name__)
         return 1
     finally:
         if temp is not None:

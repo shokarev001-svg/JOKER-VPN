@@ -98,7 +98,7 @@ class ProfileCheckTest(unittest.TestCase):
             with patch.object(configure_endpoint.os, 'geteuid', return_value=0), \
                  patch.object(configure_endpoint.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{}')), \
                  patch.object(configure_endpoint, 'public_endpoint', return_value=copy.deepcopy(ENDPOINT)), \
-                 patch.object(configure_endpoint, 'read_member_rows', return_value=[(200, IDENTITY)]), \
+                 patch.object(configure_endpoint, 'read_member_rows', return_value=[(200, IDENTITY)]) as rows, \
                  patch.object(configure_endpoint.time, 'time', return_value=100), \
                  patch.object(configure_endpoint.Xray, 'api', return_value=json.dumps({'users': [runtime_user()]})) as api, \
                  patch.object(configure_endpoint.tempfile, 'NamedTemporaryFile', side_effect=AssertionError('unexpected write')), \
@@ -106,7 +106,19 @@ class ProfileCheckTest(unittest.TestCase):
                 self.assertEqual(configure_endpoint.main(['--check', '--host', ENDPOINT['host'],
                     '--output', str(endpoint_path)]), 0)
                 api.assert_called_once_with('inbounduser', ['-tag=joker-vless'])
+                health = ['--check-health', '--host', ENDPOINT['host'], '--output', str(endpoint_path)]
+                api.return_value = '{}'
+                self.assertEqual(configure_endpoint.main(health), 3)
+                self.assertIn('RESULT=MISMATCH', output.getvalue())
+                self.assertEqual(configure_endpoint.main(['--check', *health[1:]]), 0)
+                api.return_value = json.dumps({'users': [runtime_user()]})
+                self.assertEqual(configure_endpoint.main(health), 0)
+                rows.return_value = []
+                api.return_value = '{}'
+                self.assertEqual(configure_endpoint.main(health), 0)
+                self.assertIn('RESULT=NO_ACTIVE_SUBSCRIPTIONS', output.getvalue())
                 api.side_effect = ValueError('secret ' + IDENTITY)
+                self.assertEqual(configure_endpoint.main(health), 1)
                 self.assertEqual(configure_endpoint.main(['--check', '--host', ENDPOINT['host'],
                     '--output', str(endpoint_path)]), 1)
             self.assertEqual(endpoint_path.read_bytes(), before)
