@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="joker_support_title">Поддержка</string>
+    <string name="joker_support_notice">Проверьте краткий диагностический отчёт перед отправкой. В нём нет ключей VPN и журналов трафика. Ничего не отправляется автоматически. Выберите личный контакт поддержки, предоставленный администратором.</string>
+    <string name="joker_support_connection">Проблема подключения</string>
+    <string name="joker_support_speed">Низкая скорость</string>
+    <string name="joker_support_subscription">Проблема подписки</string>
+    <string name="joker_support_other">Другая проблема</string>
+    <string name="joker_support_share">Отправить отчёт</string>
+</resources>

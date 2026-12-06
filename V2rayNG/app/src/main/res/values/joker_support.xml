@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="joker_support_title">Support</string>
+    <string name="joker_support_notice">Review this limited diagnostic report before sharing. It contains no VPN credentials or traffic logs. Nothing is sent automatically. Choose a private support contact provided by your administrator.</string>
+    <string name="joker_support_connection">Connection problem</string>
+    <string name="joker_support_speed">Slow connection</string>
+    <string name="joker_support_subscription">Subscription problem</string>
+    <string name="joker_support_other">Other problem</string>
+    <string name="joker_support_share">Share report</string>
+</resources>
