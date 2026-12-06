@@ -1,0 +1,20 @@
+name: JOKER Staging TLS — regression
+on:
+  push:
+    branches: [beta/staging-tls-tests]
+    paths: ['activation/**', '.github/workflows/joker-staging-tls-tests.yml']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: openssl version
+      - run: python3 activation/tracked_secret_gate.py
+      - run: python3 -m unittest discover -s activation -p test_staging_tls.py -v
+      - run: python3 -m unittest discover -s activation -v
+      - run: python3 -m unittest discover -s .github/signing -v
