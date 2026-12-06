@@ -25,7 +25,11 @@ internal fun JokerSupportDialog(state: MainUiState, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val client = remember { SupportSubmitClient() }
     var sending by remember { mutableStateOf(false) }
-    var ticket by remember { mutableStateOf<String?>(null) }
+    val ticketStore = remember(context) { SupportTicketStore(context) }
+    var ticket by remember { mutableStateOf(ticketStore.read()) }
+    var ticketStatus by remember { mutableStateOf<String?>(null) }
+    var statusFailure by remember { mutableStateOf(false) }
+    var storageFailure by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf(false) }
     val check = when (state.status) {
         MainStatus.Disconnected -> SupportCheck.DISCONNECTED
@@ -64,7 +68,10 @@ internal fun JokerSupportDialog(state: MainUiState, onDismiss: () -> Unit) {
                             problem, !state.selectedGuid.isNullOrEmpty(), state.isRunning, check)
                         scope.launch {
                             try {
-                                ticket = client.submit(payload)
+                                val received = client.submit(payload)
+                                ticket = received
+                                ticketStatus = "new"
+                                storageFailure = !ticketStore.save(received)
                             } catch (error: CancellationException) {
                                 throw error
                             } catch (_: Exception) {
@@ -76,7 +83,47 @@ internal fun JokerSupportDialog(state: MainUiState, onDismiss: () -> Unit) {
                     }) { Text(stringResource(R.string.joker_support_direct_send)) }
                 }
                 if (sending) CircularProgressIndicator()
-                ticket?.let { Text(stringResource(R.string.joker_support_ticket, it)) }
+                ticket?.let { current ->
+                    Text(stringResource(R.string.joker_support_ticket, current))
+                    Text(stringResource(when (ticketStatus) {
+                        "new" -> R.string.joker_support_status_new
+                        "resolved" -> R.string.joker_support_status_resolved
+                        else -> R.string.joker_support_status_unknown
+                    }))
+                    if (client.configured) {
+                        OutlinedButton(enabled = !sending, onClick = {
+                            sending = true
+                            statusFailure = false
+                            ticketStatus = null
+                            scope.launch {
+                                try {
+                                    ticketStatus = client.status(current)
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (_: Exception) {
+                                    statusFailure = true
+                                } finally {
+                                    sending = false
+                                }
+                            }
+                        }) { Text(stringResource(R.string.joker_support_status_refresh)) }
+                        if (ticketStatus == "resolved") {
+                            OutlinedButton(enabled = !sending, onClick = {
+                                if (ticketStore.clear()) {
+                                    ticket = null
+                                    ticketStatus = null
+                                    failure = false
+                                    statusFailure = false
+                                    storageFailure = false
+                                } else storageFailure = true
+                            }) { Text(stringResource(R.string.joker_support_new_ticket)) }
+                        }
+                    }
+                }
+                if (statusFailure) Text(stringResource(R.string.joker_support_status_failed),
+                    color = MaterialTheme.colorScheme.error)
+                if (storageFailure) Text(stringResource(R.string.joker_support_storage_failed),
+                    color = MaterialTheme.colorScheme.error)
                 if (failure) Text(stringResource(R.string.joker_support_direct_failed),
                     color = MaterialTheme.colorScheme.error)
             }

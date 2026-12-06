@@ -3,7 +3,7 @@ name: Build JOKER VPN (debug)
 on:
   workflow_dispatch:
   push:
-    branches: [master, feature/joker-activation, beta/simple-onboarding, beta/local-support, beta/support-submit]
+    branches: [master, feature/joker-activation, beta/simple-onboarding, beta/local-support, beta/support-submit, beta/support-status]
     paths:
       - "V2rayNG/**"
       - ".github/workflows/joker-debug.yml"

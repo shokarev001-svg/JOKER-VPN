@@ -11,4 +11,11 @@
     <string name="joker_support_direct_send">Отправить в JOKER SUPPORT</string>
     <string name="joker_support_ticket">Номер заявки: %1$s</string>
     <string name="joker_support_direct_failed">Подтверждение не получено. Заявка могла быть принята. Не повторяйте отправку многократно; свяжитесь с поддержкой через личный контакт.</string>
+    <string name="joker_support_status_new">Статус: ожидает рассмотрения</string>
+    <string name="joker_support_status_resolved">Статус: решено</string>
+    <string name="joker_support_status_unknown">Статус: не проверен</string>
+    <string name="joker_support_status_refresh">Проверить статус</string>
+    <string name="joker_support_status_failed">Не удалось проверить статус. Новая заявка не отправлена.</string>
+    <string name="joker_support_storage_failed">Не удалось сохранить или удалить номер заявки на устройстве.</string>
+    <string name="joker_support_new_ticket">Создать новое обращение</string>
 </resources>
