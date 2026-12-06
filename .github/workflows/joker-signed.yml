@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/feature/joker-activation'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -22,10 +23,7 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
-      - name: Require permanent signing key
-        env:
-          JOKER_SIGNING_JSON: ${{ secrets.JOKER_SIGNING_JSON }}
-        run: python3 .github/signing/restore.py
+          persist-credentials: false
       - uses: actions/setup-java@v6.1.0
         with:
           distribution: temurin
@@ -83,6 +81,10 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:testPlaystoreDebugUnitTest --tests '*Membership*Test' --no-daemon
           ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin :app:assemblePlaystoreDebug :app:assemblePlaystoreRelease --no-daemon
+      - name: Require permanent signing key
+        env:
+          JOKER_SIGNING_JSON: ${{ secrets.JOKER_SIGNING_JSON }}
+        run: python3 .github/signing/restore.py
       - name: Sign and verify permanent APK
         run: |
           set -euo pipefail
