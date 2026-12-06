@@ -3,7 +3,7 @@ name: Build JOKER VPN (debug)
 on:
   workflow_dispatch:
   push:
-    branches: [master, feature/joker-activation, beta/simple-onboarding, beta/local-support, beta/support-submit, beta/support-status, beta/support-diagnostics, beta/support-replies, beta/android-integrated]
+    branches: [master, feature/joker-activation, beta/simple-onboarding, beta/local-support, beta/support-submit, beta/support-status, beta/support-diagnostics, beta/support-replies, beta/android-integrated, beta/rc-validation]
     paths:
       - "V2rayNG/**"
       - ".github/workflows/joker-debug.yml"
@@ -21,6 +21,18 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare integrated release-candidate checks
+        if: github.ref == 'refs/heads/beta/rc-validation'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+          command -v age
+          command -v age-keygen
+          python3 -m compileall -q activation
+          bash -n activation/install_profile_update.sh
+          python3 activation/tracked_secret_gate.py
+          python3 -m unittest discover -s .github/signing -v
       - name: Test activation ledger
         run: python3 -m unittest discover -s activation -v
       - uses: actions/setup-java@v6.1.0
