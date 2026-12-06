@@ -1,0 +1,128 @@
+name: JOKER integrated beta — unsigned preflight
+
+on:
+  push:
+    branches: [beta/integrated-release-candidate]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/beta/integrated-release-candidate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run integrated security and signing regressions
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+          python3 activation/tracked_secret_gate.py
+          python3 -m unittest discover -s .github/signing -v
+          python3 -m compileall -q activation
+          bash -n activation/install_profile_update.sh
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+      - name: Build native TUN helper
+        run: |
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -R libs/. V2rayNG/app/libs/
+      - name: Fetch matching Xray library
+        run: |
+          TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
+          curl --fail --location --retry 3 \
+            "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar" \
+            --output V2rayNG/app/libs/libv2ray.aar
+          test -s V2rayNG/app/libs/libv2ray.aar
+      - name: Prepare permanent application identity and version
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          p = Path('V2rayNG/app/build.gradle.kts')
+          text = p.read_text()
+          old = 'applicationId = "com.joker.vpn"'
+          assert text.count(old) == 1
+          # One permanent app alongside both legacy debug installs: no user data is removed.
+          text = text.replace(old, 'applicationId = "com.joker.vpn.app"', 1)
+          version = 100000 + int(os.environ['GITHUB_RUN_NUMBER'])
+          assert 100000 < version < 1000000000
+          text, count = re.subn(r'versionCode = \d+', f'versionCode = {version}', text, count=1)
+          assert count == 1
+          p.write_text(text)
+          shortcuts = Path('V2rayNG/app/src/main/res/xml/shortcuts.xml')
+          text = shortcuts.read_text()
+          assert 'android:targetPackage="com.v2ray.ang"' in text
+          shortcuts.write_text(text.replace('android:targetPackage="com.v2ray.ang"',
+                                            'android:targetPackage="com.joker.vpn.app"'))
+          PY
+      - name: Test and build release APK
+        working-directory: V2rayNG
+        env:
+          JOKER_ACTIVATION_URL: https://195.133.20.123:8444
+        run: |
+          python3 -m unittest discover -s ../activation -v
+          chmod +x gradlew
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests '*Membership*Test' --no-daemon
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin :app:assemblePlaystoreDebug :app:assemblePlaystoreRelease --no-daemon
+      - name: Prepare unsigned artifact
+        run: |
+          set -euo pipefail
+          mkdir -p unsigned-apk
+          APK=$(find V2rayNG/app/build/outputs/apk/playstore/release -name '*arm64-v8a.apk' -print -quit)
+          test -n "$APK"
+          cp "$APK" unsigned-apk/JOKER-unsigned.apk
+          (cd unsigned-apk && sha256sum JOKER-unsigned.apk > SHA256SUMS)
+      - name: Verify unsigned APK package, version and merged provider identities
+        run: |
+          set -euo pipefail
+          APK=unsigned-apk/JOKER-unsigned.apk
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$APK" > "$RUNNER_TEMP/rc-badging.txt"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$APK" > "$RUNNER_TEMP/rc-manifest.xml"
+          PYTHONPATH=.github/signing python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          from release_identity import PACKAGE, playstore_arm64_version, verify_badging
+          temp = Path(os.environ["RUNNER_TEMP"])
+          verify_badging((temp / "rc-badging.txt").read_text(), playstore_arm64_version(int(os.environ["GITHUB_RUN_NUMBER"])))
+          root = ET.parse(temp / "rc-manifest.xml").getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          assert root.attrib["package"] == PACKAGE
+          assert not root.get(ns + "sharedUserId")
+          authorities = [a for p in root.findall(".//provider") for a in p.get(ns+"authorities","").split(";")]
+          assert authorities and len(authorities) == len(set(authorities))
+          assert all(a.startswith(PACKAGE+".") for a in authorities)
+          files = list(Path("V2rayNG/app/build/generated").rglob("BuildConfig.java"))
+          release = [p for p in files if "playstore" in str(p).lower() and "release" in str(p).lower()]
+          assert release
+          assert all('JOKER_ACTIVATION_URL = "https://195.133.20.123:8444"' in p.read_text() for p in release)
+          print("Unsigned candidate identity, activation configuration and authorities verified")
+          PY
+      - name: Upload unsigned artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: joker-rc-UNSIGNED-NOT-FOR-INSTALL-${{ github.run_id }}-${{ github.run_attempt }}
+          path: unsigned-apk/
+          if-no-files-found: error
+          retention-days: 1
+
