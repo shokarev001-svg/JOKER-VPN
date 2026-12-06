@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import time
@@ -73,6 +74,27 @@ def metrics():
             "disk_free_pct": round(100 * disk.free / disk.total, 1)}
 
 
+def backup_fresh(directory, now=None, max_age=36 * 3600):
+    """Check that the latest scheduled backup is recent and protected, not its contents."""
+    now = time.time() if now is None else now
+    try:
+        mode = directory.lstat().st_mode
+        if not stat.S_ISDIR(mode) or mode & 0o077:
+            return False
+        candidates = sorted(directory.glob("ledger-*.sqlite3"), reverse=True)
+        if not candidates:
+            return False
+        latest = candidates[0]
+        meta = latest.lstat()
+        if not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o077 or meta.st_size <= 0:
+            return False
+        stamp = datetime.datetime.strptime(latest.name, "ledger-%Y%m%dT%H%M%S%fZ.sqlite3")
+        age = now - stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
+        return 0 <= age <= max_age
+    except (OSError, ValueError):
+        return False
+
+
 def health(recover=False):
     checks = {}
     recovery = "not_requested"
@@ -93,6 +115,8 @@ def health(recover=False):
     checks["docker"] = service("docker.service") == "active"
     checks["xray_container"] = command("docker", "inspect", "-f", "{{.State.Running}}", "amnezia-xray") == (0, "true")
     checks["sync_timer"] = service("joker-vpn-sync.timer") == "active"
+    checks["backup_timer"] = service("joker-shield-backup.timer") == "active"
+    checks["backup_recent_protected"] = backup_fresh(STATE / "backups")
     rc, result = command("systemctl", "show", "joker-vpn-sync.service", "-p", "Result", "--value")
     checks["sync_last_result"] = rc == 0 and result == "success"
     rc, stamp = command("systemctl", "show", "joker-vpn-sync.service", "-p", "ExecMainExitTimestampMonotonic", "--value")
@@ -126,7 +150,12 @@ def health(recover=False):
 
 
 def backup(source=DB, directory=STATE / "backups", keep=7):
+    if type(keep) is not int or keep < 1:
+        raise ValueError("backup retention must be positive")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mode = directory.lstat().st_mode
+    if not stat.S_ISDIR(mode) or mode & 0o077:
+        raise OSError("backup directory must be protected")
     if shutil.disk_usage(directory).free < max(source.stat().st_size * 3, 32 * 1024 * 1024):
         raise OSError("insufficient backup space")
     fd, name = tempfile.mkstemp(prefix=".ledger-", dir=directory)
