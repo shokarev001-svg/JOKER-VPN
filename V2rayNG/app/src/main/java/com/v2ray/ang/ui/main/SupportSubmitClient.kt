@@ -62,6 +62,19 @@ internal fun parseSupportStatus(success: Boolean, response: String, expectedTick
     return status
 }
 
+internal enum class SupportReply { CHECK_SUBSCRIPTION, CHECK_CONNECTION, INVESTIGATING, RETRY_TEST }
+internal data class TicketDetails(val status: String, val reply: SupportReply?)
+
+internal fun parseTicketDetails(success: Boolean, response: String, expectedTicket: String): TicketDetails {
+    val status = parseSupportStatus(success, response, expectedTicket)
+    val json = parseSupportObject(response)
+    val reply = if (json.has("reply")) {
+        SupportReply.entries.firstOrNull { it.name == json.strictString("reply") }
+            ?: throw IOException("Invalid support reply")
+    } else null
+    return TicketDetails(status, reply)
+}
+
 internal class SupportSubmitClient {
     // Reuse the trusted activation origin only. Never accept a URL from a report or user input.
     private val base = BuildConfig.JOKER_ACTIVATION_URL.trimEnd('/')
@@ -71,14 +84,14 @@ internal class SupportSubmitClient {
         .callTimeout(20, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).build()
 
-    suspend fun status(ticket: String): String = withContext(Dispatchers.IO) {
+    suspend fun status(ticket: String): TicketDetails = withContext(Dispatchers.IO) {
         if (!configured || !Regex("[0-9a-f]{24}").matches(ticket)) throw IOException("Support disabled or invalid ticket")
         val token = MmkvManager.getOrCreateMembershipToken()
         val request = Request.Builder().url(base + "/v1/support/status")
             .header("Authorization", "Bearer $token")
             .post(JsonObject().apply { addProperty("ticket", ticket) }.toString().toRequestBody("application/json".toMediaType())).build()
         val (success, response) = MembershipRepository().awaitResponse(http.newCall(request))
-        parseSupportStatus(success, response, ticket)
+        parseTicketDetails(success, response, ticket)
     }
 
     suspend fun submit(payload: SupportPayload): String = withContext(Dispatchers.IO) {

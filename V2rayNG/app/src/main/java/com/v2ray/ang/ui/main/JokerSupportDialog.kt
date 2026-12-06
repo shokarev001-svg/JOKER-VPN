@@ -28,6 +28,7 @@ internal fun JokerSupportDialog(state: MainUiState, onDismiss: () -> Unit) {
     val ticketStore = remember(context) { SupportTicketStore(context) }
     var ticket by remember { mutableStateOf(ticketStore.read()) }
     var ticketStatus by remember { mutableStateOf<String?>(null) }
+    var reply by remember { mutableStateOf<SupportReply?>(null) }
     var statusFailure by remember { mutableStateOf(false) }
     var storageFailure by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf(false) }
@@ -102,14 +103,26 @@ internal fun JokerSupportDialog(state: MainUiState, onDismiss: () -> Unit) {
                         "resolved" -> R.string.joker_support_status_resolved
                         else -> R.string.joker_support_status_unknown
                     }))
+                    reply?.let { answer ->
+                        Text(stringResource(R.string.joker_support_admin_reply), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(when (answer) {
+                            SupportReply.CHECK_SUBSCRIPTION -> R.string.joker_support_advice_subscription
+                            SupportReply.CHECK_CONNECTION -> R.string.joker_support_advice_test
+                            SupportReply.INVESTIGATING -> R.string.joker_support_reply_investigating
+                            SupportReply.RETRY_TEST -> R.string.joker_support_reply_retry
+                        }))
+                    }
                     if (client.configured) {
                         OutlinedButton(enabled = !sending, onClick = {
                             sending = true
                             statusFailure = false
                             ticketStatus = null
+                            reply = null
                             scope.launch {
                                 try {
-                                    ticketStatus = client.status(current)
+                                    val details = client.status(current)
+                                    ticketStatus = details.status
+                                    reply = details.reply
                                 } catch (error: CancellationException) {
                                     throw error
                                 } catch (_: Exception) {
@@ -124,6 +137,7 @@ internal fun JokerSupportDialog(state: MainUiState, onDismiss: () -> Unit) {
                                 if (ticketStore.clear()) {
                                     ticket = null
                                     ticketStatus = null
+                                    reply = null
                                     failure = false
                                     statusFailure = false
                                     storageFailure = false
