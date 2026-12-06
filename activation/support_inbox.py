@@ -1,7 +1,9 @@
 """Isolated support inbox prototype. Loopback only; not a public API."""
 import argparse
 import contextlib
+import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import secrets
@@ -14,6 +16,24 @@ FIELDS = {"app_version_code", "android_api", "problem", "profile_present",
 PROBLEMS = {"CONNECTION", "SPEED", "SUBSCRIPTION", "OTHER"}
 CHECKS = {"DISCONNECTED", "RUNNING", "TESTING", "TEST_FINISHED"}
 MAX_BODY = 1024
+TOKEN = re.compile(r'[0-9a-f]{64}')
+
+
+def active_owner(path, authorization, now):
+    if not isinstance(authorization, str) or not authorization.startswith('Bearer '):
+        return None
+    token = authorization[7:]
+    if not TOKEN.fullmatch(token):
+        return None
+    digest = hashlib.sha256(token.encode('ascii')).hexdigest()
+    uri = Path(path).absolute().as_uri() + '?mode=ro'
+    with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+        db.execute('PRAGMA query_only=ON')
+        row = db.execute('SELECT 1 FROM members WHERE token_hash=? AND expires>?', (digest, now)).fetchone()
+    if row is None:
+        return None
+    # Domain-separated pseudonym; never store the token or activation ledger hash.
+    return hashlib.sha256(b'joker-support-v1:' + token.encode('ascii')).hexdigest()
 
 
 def validate_report(report):
@@ -56,6 +76,8 @@ class Inbox:
                 id TEXT PRIMARY KEY, created INTEGER NOT NULL,
                 status TEXT NOT NULL CHECK(status IN ('new','resolved')),
                 report TEXT NOT NULL)""")
+            db.execute('CREATE TABLE IF NOT EXISTS ticket_owners (ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, created INTEGER NOT NULL)')
+            db.execute('CREATE INDEX IF NOT EXISTS support_owner_time ON ticket_owners(owner, created)')
 
     @contextlib.contextmanager
     def connect(self):
@@ -63,18 +85,24 @@ class Inbox:
             with db:
                 yield db
 
-    def submit(self, report):
+    def submit(self, report, owner=None):
         report = validate_report(report)
         now = int(self.clock())
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT COUNT(*) FROM tickets WHERE created > ?", (now - 3600,)).fetchone()[0] >= self.hourly_limit:
                 raise InboxFull()
+            if owner is not None and db.execute(
+                "SELECT COUNT(*) FROM ticket_owners WHERE owner=? AND created>?",
+                (owner, now - 3600)).fetchone()[0] >= 3:
+                raise InboxFull()
             if db.execute("SELECT COUNT(*) FROM tickets").fetchone()[0] >= self.capacity:
                 raise InboxFull()
             ticket = secrets.token_hex(12)
             db.execute("INSERT INTO tickets VALUES (?, ?, 'new', ?)",
                        (ticket, now, json.dumps(report, sort_keys=True)))
+            if owner is not None:
+                db.execute("INSERT INTO ticket_owners VALUES (?, ?, ?)", (ticket, owner, now))
         return ticket
 
     def recent(self, limit=50):
@@ -89,7 +117,7 @@ class Inbox:
             return db.execute("UPDATE tickets SET status='resolved' WHERE id=? AND status='new'", (ticket,)).rowcount == 1
 
 
-def handler(inbox):
+def handler(inbox, ledger_path=None):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
@@ -111,13 +139,19 @@ def handler(inbox):
             if self.path != "/v1/support":
                 return self.reply(404, {"error": "not_found"})
             try:
+                owner = None
+                if ledger_path is not None:
+                    auth = self.headers.get_all("Authorization", [])
+                    owner = active_owner(ledger_path, auth[0] if len(auth) == 1 else None, int(inbox.clock()))
+                    if owner is None:
+                        return self.reply(401, {"error": "support_auth_required"})
                 if self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":
                     raise ValueError()
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= MAX_BODY:
                     raise ValueError()
                 report = json.loads(self.rfile.read(size))
-                ticket = inbox.submit(report)
+                ticket = inbox.submit(report, owner)
             except (ValueError, UnicodeError, OSError):
                 return self.reply(400, {"error": "invalid_report"})
             except InboxFull:
@@ -136,7 +170,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", type=Path, default=Path("/var/lib/joker-support/inbox.sqlite3"))
     sub = parser.add_subparsers(dest="action", required=True)
-    sub.add_parser("serve")
+    serve = sub.add_parser("serve")
+    serve.add_argument("--ledger", type=Path, help="Require active membership; local testing only")
     listing = sub.add_parser("list")
     listing.add_argument("--limit", type=int, default=50)
     resolve = sub.add_parser("resolve")
@@ -145,7 +180,7 @@ def main():
     try:
         inbox = Inbox(args.database)
         if args.action == "serve":
-            with HTTPServer(("127.0.0.1", 8090), handler(inbox)) as server:
+            with HTTPServer(("127.0.0.1", 8090), handler(inbox, args.ledger)) as server:
                 server.serve_forever()
         elif args.action == "list":
             print(json.dumps(inbox.recent(args.limit), ensure_ascii=True))
