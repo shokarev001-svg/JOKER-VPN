@@ -1,5 +1,38 @@
 #!/usr/bin/env bash
 # Run the pinned revision on the VPS. This is an integration stage, not hard session expiry.
+# Install dependencies before the server entry point. Older installations may lack admin_audit.py.
+runtime_files=(admin_audit.py vpn_sync.py server.py)
+
+stage_profile_update() {
+    local base=$1 stage=$2 file
+    for file in "${runtime_files[@]}" configure_endpoint.py test_server.py test_vpn_sync.py test_profile.py joker-vpn-sync.service joker-vpn-sync.timer; do
+        curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 90 "$base/$file" -o "$stage/$file" || return 1
+        test -s "$stage/$file" || return 1
+    done
+    python3 -E -s -m unittest discover -s "$stage" -p 'test_*.py'
+}
+
+backup_runtime() {
+    local installed=$1 backup=$2 file
+    for file in "${runtime_files[@]}"; do
+        if test -f "$installed/$file"; then cp -p "$installed/$file" "$backup/$file" || return 1; fi
+    done
+}
+
+restore_runtime() {
+    local backup=$1 installed=$2 file failed=0
+    for file in "${runtime_files[@]}"; do
+        if test -f "$backup/$file"; then
+            install -m 644 "$backup/$file" "$installed/$file" && cmp -s "$backup/$file" "$installed/$file" || failed=1
+        else
+            rm -f "$installed/$file" || failed=1
+        fi
+    done
+    return "$failed"
+}
+
+# Allow the offline regression test to exercise the same staging and rollback operations.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 set -euo pipefail
 umask 077
 test "$(id -u)" = 0
@@ -13,14 +46,9 @@ systemctl is-active --quiet joker-activation.service
 stage=$(mktemp -d /root/joker-profile-stage.XXXXXX)
 backup=$(mktemp -d /root/joker-profile-backup.XXXXXX)
 base="https://raw.githubusercontent.com/shokarev001-svg/JOKER-VPN/$revision/activation"
-for file in server.py vpn_sync.py configure_endpoint.py test_server.py test_vpn_sync.py test_profile.py joker-vpn-sync.service joker-vpn-sync.timer; do
-    curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 90 "$base/$file" -o "$stage/$file"
-    test -s "$stage/$file"
-done
-python3 -m unittest discover -s "$stage" -p 'test_*.py'
+stage_profile_update "$base" "$stage"
 systemd-analyze verify "$stage/joker-vpn-sync.service" "$stage/joker-vpn-sync.timer"
-cp -p /opt/joker-activation/server.py "$backup/server.py"
-cp -p /opt/joker-activation/vpn_sync.py "$backup/vpn_sync.py"
+backup_runtime /opt/joker-activation "$backup"
 for file in joker-vpn-sync.service joker-vpn-sync.timer; do
     if test -f "/etc/systemd/system/$file"; then cp -p "/etc/systemd/system/$file" "$backup/$file"; fi
 done
@@ -46,8 +74,8 @@ rollback() {
     set +e
     systemctl stop joker-vpn-sync.timer joker-vpn-sync.service
     systemctl disable joker-vpn-sync.timer 2>/dev/null
-    install -m 644 "$backup/server.py" /opt/joker-activation/server.py
-    install -m 644 "$backup/vpn_sync.py" /opt/joker-activation/vpn_sync.py
+    runtime_restored=0
+    restore_runtime "$backup" /opt/joker-activation && runtime_restored=1
     if test -f "$backup/vpn-endpoint.json"; then install -m 644 "$backup/vpn-endpoint.json" "$endpoint"; else rm -f "$endpoint"; fi
     for file in joker-vpn-sync.service joker-vpn-sync.timer; do
         if test -f "$backup/$file"; then install -m 644 "$backup/$file" "/etc/systemd/system/$file"; else rm -f "/etc/systemd/system/$file"; fi
@@ -56,7 +84,7 @@ rollback() {
     systemctl restart joker-activation.service
     if test "$timer_enabled" = 1; then systemctl enable joker-vpn-sync.timer; fi
     if test "$timer_active" = 1; then systemctl start joker-vpn-sync.timer; fi
-    if cmp -s "$backup/server.py" /opt/joker-activation/server.py && cmp -s "$backup/vpn_sync.py" /opt/joker-activation/vpn_sync.py && systemctl is-active --quiet joker-activation.service; then
+    if test "$runtime_restored" = 1 && systemctl is-active --quiet joker-activation.service; then
         echo "UPDATE_FAILED; prior application files restored; backup: $backup" >&2
     else
         echo "UPDATE_FAILED; restoration needs attention; backup: $backup" >&2
@@ -69,8 +97,9 @@ systemctl stop joker-vpn-sync.timer joker-vpn-sync.service 2>/dev/null || true
 /opt/joker-certbot/bin/python "$stage/configure_endpoint.py" --host "$server_host"
 chown root:root /etc/joker-activation "$endpoint"
 chmod 755 /etc/joker-activation
-install -o root -g root -m 644 "$stage/server.py" /opt/joker-activation/server.py
-install -o root -g root -m 644 "$stage/vpn_sync.py" /opt/joker-activation/vpn_sync.py
+for file in "${runtime_files[@]}"; do
+    install -o root -g root -m 644 "$stage/$file" "/opt/joker-activation/$file"
+done
 systemctl restart joker-activation.service
 python3 - <<'PY'
 import json, time, urllib.request
