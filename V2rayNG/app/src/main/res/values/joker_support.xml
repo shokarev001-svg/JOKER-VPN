@@ -7,4 +7,8 @@
     <string name="joker_support_subscription">Subscription problem</string>
     <string name="joker_support_other">Other problem</string>
     <string name="joker_support_share">Share report</string>
+    <string name="joker_support_direct_notice">Send these six diagnostic fields to JOKER Support over HTTPS. Your subscription token authenticates the request. The server may associate reports from the same subscription.</string>
+    <string name="joker_support_direct_send">Send to JOKER Support</string>
+    <string name="joker_support_ticket">Ticket: %1$s</string>
+    <string name="joker_support_direct_failed">No confirmation received. The request may have been accepted. Do not retry repeatedly; contact private support using the report.</string>
 </resources>

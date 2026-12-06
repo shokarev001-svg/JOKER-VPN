@@ -7,4 +7,8 @@
     <string name="joker_support_subscription">Проблема подписки</string>
     <string name="joker_support_other">Другая проблема</string>
     <string name="joker_support_share">Отправить отчёт</string>
+    <string name="joker_support_direct_notice">Отправить шесть диагностических полей в JOKER SUPPORT по HTTPS. Токен подписки используется для авторизации. Сервер может связывать обращения одной подписки.</string>
+    <string name="joker_support_direct_send">Отправить в JOKER SUPPORT</string>
+    <string name="joker_support_ticket">Номер заявки: %1$s</string>
+    <string name="joker_support_direct_failed">Подтверждение не получено. Заявка могла быть принята. Не повторяйте отправку многократно; свяжитесь с поддержкой через личный контакт.</string>
 </resources>
