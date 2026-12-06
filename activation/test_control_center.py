@@ -8,7 +8,9 @@ import threading
 import unittest
 from urllib.parse import urlencode
 
-from control_center import handler, load_password
+from control_center import handler, load_password, render
+from control_vouchers import issue_beta
+from server import Ledger
 from support_inbox import Inbox
 from test_support_inbox import REPORT
 
@@ -75,6 +77,20 @@ class ControlCenterTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/resolve", form)[0], 303)
         self.assertEqual(self.inbox.recent()[0]["status"], "resolved")
         self.assertIn("Решены<strong>1", self.request()[1])
+
+    def test_beta_panel_default_and_capacity(self):
+        path = self.root / "beta.sqlite3"
+        Ledger(path)
+        self.assertNotIn("Бета-ключи", render(self.inbox, "a" * 64, path))
+        html = render(self.inbox, "a" * 64, path, enable_beta=True)
+        self.assertIn('value="30" selected', html)
+        self.assertIn("Выдано: 0 из 5", html)
+        keys = [issue_beta(path, f"{i:032x}", 30) for i in range(5)]
+        html = render(self.inbox, "a" * 64, path, enable_beta=True)
+        self.assertIn("Выдано: 5 из 5", html)
+        self.assertIn("<button disabled>Создать один ключ", html)
+        for key in keys:
+            self.assertNotIn(key, html)
 
     def test_password_file_permissions(self):
         path = self.root / "password"
