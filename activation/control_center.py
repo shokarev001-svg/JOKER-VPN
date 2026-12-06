@@ -16,6 +16,7 @@ from urllib.parse import parse_qs
 
 from support_inbox import Inbox
 from control_status import render_status
+from control_vouchers import issue_beta, BetaLimit, DuplicateRequest
 
 PASSWORD = re.compile(r"[0-9a-f]{48,128}")
 TICKET = re.compile(r"[0-9a-f]{24}")
@@ -37,7 +38,7 @@ def load_password(path):
         os.close(fd)
 
 
-def render(inbox, csrf, ledger_path=None, health_path=None):
+def render(inbox, csrf, ledger_path=None, health_path=None, enable_beta=False):
     with inbox.connect() as db:
         counts = dict(db.execute("SELECT status, COUNT(*) FROM tickets GROUP BY status"))
     tickets = inbox.recent(100)
@@ -61,6 +62,15 @@ def render(inbox, csrf, ledger_path=None, health_path=None):
         cards.append(f'<article><h2>{kind} · {status}</h2><p>{ticket}</p>'
                      f'<p>{created:%Y-%m-%d %H:%M} UTC</p><pre>{details}</pre>{action}</article>')
     rows = "".join(cards) or "<p>Обращений пока нет.</p>"
+    issue_form = ""
+    if enable_beta and ledger_path is not None:
+        request_id = secrets.token_hex(16)
+        issue_form = (f'<article><h2>Бета-ключи (до 5)</h2><form method="post" action="/issue">'
+                      f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
+                      f'<input type="hidden" name="request_id" value="{request_id}">'
+                      '<label>Срок <select name="days"><option value="1">1 день</option>'
+                      '<option value="7" selected>7 дней</option></select></label>'
+                      '<p>Ключ будет показан один раз.</p><button>Создать один ключ</button></form></article>')
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JOKER CONTROL CENTER</title><style>
@@ -73,13 +83,14 @@ button,a{{display:inline-block;background:#dfbd65;color:#16130c;font:inherit;bor
 </style></head><body><main><h1>JOKER CONTROL CENTER</h1>
 <p>Локальная административная панель</p>
 {render_status(ledger_path, health_path)}
+{issue_form}
 <section><div class="stat">Новые<strong>{counts.get("new",0)}</strong></div>
 <div class="stat">Решены<strong>{counts.get("resolved",0)}</strong></div></section>
 <a href="/">Обновить</a><p>Последние {len(tickets)} обращений (не более 100).</p>
 {rows}</main></body></html>"""
 
 
-def handler(inbox, password, ledger_path=None, health_path=None):
+def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=False):
     expected = ("admin:" + password).encode("ascii")
     csrf = secrets.token_hex(32)
 
@@ -132,14 +143,14 @@ def handler(inbox, password, ledger_path=None, health_path=None):
                 self.respond(404, "Not found")
                 return
             try:
-                self.respond(200, render(inbox, csrf, ledger_path, health_path))
+                self.respond(200, render(inbox, csrf, ledger_path, health_path, enable_beta))
             except (sqlite3.Error, ValueError, KeyError, TypeError, OverflowError):
                 self.respond(503, "Support data unavailable")
 
         def do_POST(self):
             if not self.allowed():
                 return
-            if self.path != "/resolve":
+            if self.path not in ("/resolve", "/issue") or (self.path == "/issue" and not (enable_beta and ledger_path is not None)):
                 self.respond(404, "Not found")
                 return
             if self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}":
@@ -151,8 +162,19 @@ def handler(inbox, password, ledger_path=None, health_path=None):
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 512:
                     raise ValueError()
-                form = parse_qs(self.rfile.read(size).decode("ascii"), strict_parsing=True, max_num_fields=2)
-                if set(form) != {"ticket", "csrf"} or any(len(v) != 1 for v in form.values()):
+                form = parse_qs(self.rfile.read(size).decode("ascii"), strict_parsing=True, max_num_fields=3)
+                if any(len(v) != 1 for v in form.values()):
+                    raise ValueError()
+                if self.path == "/issue":
+                    if set(form) != {"csrf", "request_id", "days"}:
+                        raise ValueError()
+                    if not hmac.compare_digest(csrf, form["csrf"][0]):
+                        self.respond(403, "Invalid request")
+                        return
+                    key = issue_beta(ledger_path, form["request_id"][0], int(form["days"][0]))
+                    self.respond(200, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><h1>Ключ создан</h1><p>Сохраните его приватно. Повторно ключ не показывается.</p><p><code>' + escape(key) + '</code></p><a href="/">Назад</a>')
+                    return
+                if set(form) != {"ticket", "csrf"}:
                     raise ValueError()
                 ticket = form["ticket"][0]
                 if not TICKET.fullmatch(ticket):
@@ -161,6 +183,9 @@ def handler(inbox, password, ledger_path=None, health_path=None):
                     self.respond(403, "Invalid request")
                     return
                 inbox.resolve(ticket)
+            except (BetaLimit, DuplicateRequest):
+                self.respond(409, "Лимит бета-ключей или повтор запроса. Новый ключ не создан.")
+                return
             except (ValueError, UnicodeError, OSError):
                 self.respond(400, "Invalid request")
                 return
@@ -179,11 +204,14 @@ def main():
     parser.add_argument("--password-file", type=Path, required=True)
     parser.add_argument("--ledger", type=Path, help="Optional subscription DB, read-only")
     parser.add_argument("--health", type=Path, help="Optional SHIELD health snapshot, read-only")
+    parser.add_argument("--enable-beta-issuance", action="store_true", help="Opt-in; isolated test ledger only until deployment approved")
     args = parser.parse_args()
+    if args.enable_beta_issuance and args.ledger is None:
+        parser.error("--enable-beta-issuance requires --ledger")
     try:
         password = load_password(args.password_file)
         inbox = Inbox(args.database)
-        with HTTPServer(("127.0.0.1", 8091), handler(inbox, password, args.ledger, args.health)) as server:
+        with HTTPServer(("127.0.0.1", 8091), handler(inbox, password, args.ledger, args.health, args.enable_beta_issuance)) as server:
             server.serve_forever()
     except (OSError, sqlite3.Error, ValueError):
         print("CONTROL_CENTER_FAILED")
