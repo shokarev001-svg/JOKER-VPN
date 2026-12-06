@@ -170,6 +170,11 @@ jobs:
           fi
           cp "$RUNNER_TEMP/joker-signing/certificate.sha256" signed-apk/signing-certificate.sha256
           sha256sum signed-apk/JOKER-VPN-arm64-v8a.apk > signed-apk/APK.sha256
+      - name: Generate official release identity
+        run: |
+          python3 .github/signing/release_identity.py signed-apk/JOKER-VPN-arm64-v8a.apk \
+            --tools "$ANDROID_HOME/build-tools/37.0.0" \
+            --source-commit "$GITHUB_SHA" --manifest signed-apk/release-identity.json
       - name: Upload signed phone APK
         uses: actions/upload-artifact@v4
         with:

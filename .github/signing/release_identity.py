@@ -1,0 +1,82 @@
+"""Verify the official APK using Android SDK tools and the pinned certificate."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+CERTIFICATE = "5294fbb0c2b0221418464f8e2a70ce3ec1908f5a2b18e9b7786f490cb494adf8"
+PACKAGE = "com.joker.vpn.app"
+MAX_APK = 512 * 1024 * 1024
+
+
+def apk_digest(path):
+    if not path.is_file() or not 0 < path.stat().st_size <= MAX_APK:
+        raise ValueError("invalid APK file size")
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_outputs(signing, badging):
+    signers = re.findall(r"^Signer #([0-9]+) certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$", signing, re.M)
+    if len(signers) != 1 or signers[0][0] != "1" or signers[0][1].lower() != CERTIFICATE:
+        raise ValueError("unrecognized APK signing certificate")
+    # Require v2 or newer whole-file signature; v1 alone is not accepted.
+    if not re.search(r"^Verified using v[234](?:\.1)? scheme .*: true\s*$", signing, re.M):
+        raise ValueError("modern APK signature required")
+    packages = re.findall(r"^package: name='([^']+)' versionCode='([0-9]+)'", badging, re.M)
+    if len(packages) != 1 or packages[0][0] != PACKAGE:
+        raise ValueError("unrecognized package")
+    if re.search(r"^application-debuggable\b", badging, re.M):
+        raise ValueError("debuggable APK not accepted")
+    version = int(packages[0][1])
+    if not 100000 < version < 1000000000:
+        raise ValueError("unexpected official version code")
+    return version
+
+
+def verify(apk, tools):
+    apk = apk.resolve()
+    before = apk_digest(apk)
+    sign = subprocess.check_output([str((tools / "apksigner").resolve()), "verify", "--verbose", "--print-certs", str(apk)],
+                                   text=True, timeout=120, stderr=subprocess.PIPE)
+    badging = subprocess.check_output([str((tools / "aapt2").resolve()), "dump", "badging", str(apk)],
+                                     text=True, timeout=30, stderr=subprocess.PIPE)
+    version = verify_outputs(sign, badging)
+    after = apk_digest(apk)
+    if before != after:
+        raise ValueError("APK changed during verification")
+    return {"package": PACKAGE, "version_code": version, "certificate_sha256": CERTIFICATE,
+            "apk_sha256": after, "apk_bytes": apk.stat().st_size}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("--tools", type=Path, required=True, help="Trusted Android SDK build-tools directory")
+    parser.add_argument("--source-commit", help="Build provenance label, not a cryptographic source proof")
+    parser.add_argument("--manifest", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.source_commit and not re.fullmatch(r"[a-f0-9]{40}", args.source_commit):
+            raise ValueError("invalid source commit")
+        result = verify(args.apk, args.tools)
+        if args.source_commit:
+            result["source_commit"] = args.source_commit
+        if args.manifest:
+            with args.manifest.open("x", encoding="utf-8") as output:
+                json.dump(result, output, indent=2, sort_keys=True)
+                output.write("\n")
+        print(json.dumps(result, sort_keys=True))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print("APK_VERIFICATION_FAILED")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

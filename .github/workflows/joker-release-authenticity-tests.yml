@@ -1,0 +1,17 @@
+name: JOKER Release Authenticity — regression
+on:
+  push:
+    branches: [beta/release-authenticity]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 activation/tracked_secret_gate.py
+      - run: python3 -m unittest discover -s activation -v
+      - run: python3 -m unittest discover -s .github/signing -v
