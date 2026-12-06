@@ -130,9 +130,11 @@ jobs:
           PYTHONPATH=.github/signing python3 - <<'PY'
           import os
           from pathlib import Path
-          from release_identity import verify_badging
-          expected = 100000 + int(os.environ['GITHUB_RUN_NUMBER'])
+          from release_identity import playstore_arm64_version, verify_badging
+          expected = playstore_arm64_version(int(os.environ['GITHUB_RUN_NUMBER']))
           verify_badging((Path(os.environ['RUNNER_TEMP']) / 'unsigned-badging.txt').read_text(), expected)
+          with Path(os.environ['GITHUB_ENV']).open('a') as env:
+              env.write(f'JOKER_EXPECTED_VERSION={expected}\n')
           PY
       - name: Require permanent signing key
         env:
@@ -179,7 +181,7 @@ jobs:
         run: |
           python3 .github/signing/release_identity.py signed-apk/JOKER-VPN-arm64-v8a.apk \
             --tools "$ANDROID_HOME/build-tools/37.0.0" \
-            --expected-version "$((100000 + GITHUB_RUN_NUMBER))" \
+            --expected-version "${JOKER_EXPECTED_VERSION:?}" \
             --source-commit "$GITHUB_SHA" --manifest signed-apk/release-identity.json
       - name: Upload signed phone APK
         uses: actions/upload-artifact@v4
