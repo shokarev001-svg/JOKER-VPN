@@ -127,8 +127,13 @@ jobs:
           grep -Eq '^[0-9a-f]{64}  JOKER-unsigned.apk$' unsigned-apk/SHA256SUMS
           (cd unsigned-apk && sha256sum -c SHA256SUMS)
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging unsigned-apk/JOKER-unsigned.apk > "$RUNNER_TEMP/unsigned-badging.txt"
-          grep -q "package: name='com.joker.vpn.app'" "$RUNNER_TEMP/unsigned-badging.txt"
-          if grep -q '^application-debuggable' "$RUNNER_TEMP/unsigned-badging.txt"; then exit 1; fi
+          PYTHONPATH=.github/signing python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from release_identity import verify_badging
+          expected = 100000 + int(os.environ['GITHUB_RUN_NUMBER'])
+          verify_badging((Path(os.environ['RUNNER_TEMP']) / 'unsigned-badging.txt').read_text(), expected)
+          PY
       - name: Require permanent signing key
         env:
           JOKER_SIGNING_JSON: ${{ secrets.JOKER_SIGNING_JSON }}
@@ -174,6 +179,7 @@ jobs:
         run: |
           python3 .github/signing/release_identity.py signed-apk/JOKER-VPN-arm64-v8a.apk \
             --tools "$ANDROID_HOME/build-tools/37.0.0" \
+            --expected-version "$((100000 + GITHUB_RUN_NUMBER))" \
             --source-commit "$GITHUB_SHA" --manifest signed-apk/release-identity.json
       - name: Upload signed phone APK
         uses: actions/upload-artifact@v4
