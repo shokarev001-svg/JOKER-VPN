@@ -33,6 +33,30 @@ def verify_backup(path):
                         raise ValueError("missing required schema")
                 if dst.execute("PRAGMA foreign_key_check").fetchone() is not None:
                     raise ValueError("foreign key check failed")
+                # A physically intact SQLite file can still contain broken vouchers.
+                # Validate both unused and redeemed keys before accepting a restore.
+                bad_voucher = dst.execute("""
+                    SELECT 1 FROM vouchers AS v
+                    WHERE typeof(v.key_hash) != 'text'
+                       OR length(v.key_hash) != 64
+                       OR v.key_hash GLOB '*[^0-9a-f]*'
+                       OR typeof(v.days) != 'integer'
+                       OR v.days NOT BETWEEN 1 AND 365
+                       OR typeof(v.redeem_before) != 'integer'
+                       OR v.redeem_before <= 0
+                       OR (v.owner IS NULL) != (v.redeemed IS NULL)
+                       OR (v.owner IS NOT NULL AND (
+                           typeof(v.redeemed) != 'integer'
+                           OR v.redeemed < 0
+                           OR v.redeemed >= v.redeem_before
+                           OR NOT EXISTS (
+                               SELECT 1 FROM members m WHERE m.token_hash = v.owner
+                           )
+                       ))
+                    LIMIT 1
+                """).fetchone()
+                if bad_voucher is not None:
+                    raise ValueError("unusable voucher records")
                 # Use the live reconciler's read-only ledger parser on the disposable copy.
                 try:
                     desired_users(target, int(time.time()))
