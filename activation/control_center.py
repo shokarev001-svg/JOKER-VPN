@@ -14,7 +14,7 @@ import sqlite3
 import stat
 from urllib.parse import parse_qs
 
-from support_inbox import Inbox
+from support_inbox import Inbox, REPLIES
 from control_status import render_status
 from support_incidents import render_incidents
 from control_vouchers import issue_beta, BetaLimit, DuplicateRequest
@@ -56,6 +56,20 @@ def render(inbox, csrf, ledger_path=None, health_path=None, enable_beta=False):
                       f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
                       f'<input type="hidden" name="ticket" value="{ticket}">'
                       '<button type="submit">Отметить решённым</button></form>')
+        if row["status"] == "new":
+            with inbox.connect() as db:
+                owned = db.execute("SELECT 1 FROM ticket_owners WHERE ticket=?", (row["id"],)).fetchone()
+                previous = db.execute("SELECT code FROM ticket_replies WHERE ticket=?", (row["id"],)).fetchone()
+            if owned:
+                labels = {"CHECK_SUBSCRIPTION": "Проверьте подписку", "CHECK_CONNECTION": "Проверьте соединение",
+                          "INVESTIGATING": "Разбираемся с проблемой", "RETRY_TEST": "Повторите тест соединения"}
+                options = "".join(f'<option value="{code}">{label}</option>' for code,label in labels.items())
+                prior = labels.get(previous[0], "") if previous else ""
+                action += (f'<p>Последний ответ: {escape(prior) or "нет"}</p>'
+                           '<form method="post" action="/reply">'
+                           f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
+                           f'<input type="hidden" name="ticket" value="{ticket}">'
+                           f'<select name="code">{options}</select><button>Отправить ответ</button></form>')
         details = escape(
             f'APK: {report["app_version_code"]} · Android API: {report["android_api"]}\n'
             f'Профиль: {report["profile_present"]} · Сервис: {report["service_running"]}\n'
@@ -152,7 +166,7 @@ def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=Fal
         def do_POST(self):
             if not self.allowed():
                 return
-            if self.path not in ("/resolve", "/issue") or (self.path == "/issue" and not (enable_beta and ledger_path is not None)):
+            if self.path not in ("/resolve", "/issue", "/reply") or (self.path == "/issue" and not (enable_beta and ledger_path is not None)):
                 self.respond(404, "Not found")
                 return
             if self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}":
@@ -175,6 +189,17 @@ def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=Fal
                         return
                     key = issue_beta(ledger_path, form["request_id"][0], int(form["days"][0]))
                     self.respond(200, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><h1>Ключ создан</h1><p>Сохраните его приватно. Повторно ключ не показывается.</p><p><code>' + escape(key) + '</code></p><a href="/">Назад</a>')
+                    return
+                if self.path == "/reply":
+                    if set(form) != {"ticket", "csrf", "code"} or form["code"][0] not in REPLIES:
+                        raise ValueError()
+                    if not hmac.compare_digest(csrf, form["csrf"][0]):
+                        self.respond(403, "Invalid request")
+                        return
+                    if not inbox.set_reply(form["ticket"][0], form["code"][0]):
+                        self.respond(409, "Ticket unavailable")
+                        return
+                    self.respond(303, extra=[("Location", "/")])
                     return
                 if set(form) != {"ticket", "csrf"}:
                     raise ValueError()

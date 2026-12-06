@@ -26,4 +26,7 @@
     <string name="joker_support_advice_test">Run the connection test on the home screen. A running service does not guarantee internet access.</string>
     <string name="joker_support_advice_network">If safe and available, compare Wi-Fi and mobile data, then run the connection test.</string>
     <string name="joker_support_advice_contact">Share the limited diagnostic report with support.</string>
+    <string name="joker_support_admin_reply">Administrator reply</string>
+    <string name="joker_support_reply_investigating">Support is investigating the problem. Check the ticket later.</string>
+    <string name="joker_support_reply_retry">Please run the connection test again and contact support if it still fails.</string>
 </resources>

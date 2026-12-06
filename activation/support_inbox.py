@@ -16,6 +16,7 @@ FIELDS = {"app_version_code", "android_api", "problem", "profile_present",
 PROBLEMS = {"CONNECTION", "SPEED", "SUBSCRIPTION", "OTHER"}
 CHECKS = {"DISCONNECTED", "RUNNING", "TESTING", "TEST_FINISHED"}
 MAX_BODY = 1024
+REPLIES = {'CHECK_SUBSCRIPTION', 'CHECK_CONNECTION', 'INVESTIGATING', 'RETRY_TEST'}
 TOKEN = re.compile(r'[0-9a-f]{64}')
 
 
@@ -78,6 +79,7 @@ class Inbox:
                 report TEXT NOT NULL)""")
             db.execute('CREATE TABLE IF NOT EXISTS ticket_owners (ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, created INTEGER NOT NULL)')
             db.execute('CREATE INDEX IF NOT EXISTS support_owner_time ON ticket_owners(owner, created)')
+            db.execute('CREATE TABLE IF NOT EXISTS ticket_replies (ticket TEXT PRIMARY KEY, code TEXT NOT NULL)')
 
     @contextlib.contextmanager
     def connect(self):
@@ -120,6 +122,21 @@ class Inbox:
                 "SELECT t.status FROM tickets t JOIN ticket_owners o ON o.ticket=t.id "
                 "WHERE t.id=? AND o.owner=?", (ticket, owner)).fetchone()
         return row[0] if row else None
+
+    def set_reply(self, ticket, code):
+        if not isinstance(ticket, str) or not re.fullmatch(r"[0-9a-f]{24}", ticket) or code not in REPLIES:
+            raise ValueError("invalid reply")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM tickets t JOIN ticket_owners o ON o.ticket=t.id WHERE t.id=? AND t.status='new'", (ticket,)).fetchone() is None:
+                return False
+            db.execute("INSERT INTO ticket_replies VALUES (?,?) ON CONFLICT(ticket) DO UPDATE SET code=excluded.code", (ticket, code))
+            return True
+
+    def ticket_reply(self, ticket, owner):
+        with self.connect() as db:
+            row = db.execute("SELECT r.code FROM ticket_replies r JOIN ticket_owners o ON o.ticket=r.ticket WHERE r.ticket=? AND o.owner=?", (ticket, owner)).fetchone()
+        return row[0] if row and row[0] in REPLIES else None
 
     def resolve(self, ticket):
         with self.connect() as db:
@@ -166,7 +183,11 @@ def handler(inbox, ledger_path=None):
                     status = inbox.ticket_status(report["ticket"], owner)
                     if status is None:
                         return self.reply(404, {"error": "not_found"})
-                    return self.reply(200, {"ticket": report["ticket"], "status": status})
+                    response = {"ticket": report["ticket"], "status": status}
+                    code = inbox.ticket_reply(report["ticket"], owner)
+                    if code is not None:
+                        response["reply"] = code
+                    return self.reply(200, response)
                 ticket = inbox.submit(report, owner)
             except (ValueError, UnicodeError, OSError):
                 return self.reply(400, {"error": "invalid_report"})
