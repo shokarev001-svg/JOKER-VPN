@@ -3,10 +3,12 @@ name: Build JOKER VPN (debug)
 on:
   workflow_dispatch:
   push:
-    branches: [master, feature/joker-activation, beta/simple-onboarding, beta/local-support, beta/support-submit, beta/support-status, beta/support-diagnostics, beta/support-replies, beta/android-integrated, beta/rc-validation]
+    branches: [master, feature/joker-activation, beta/simple-onboarding, beta/local-support, beta/support-submit, beta/support-status, beta/support-diagnostics, beta/support-replies, beta/android-integrated, beta/rc-validation, beta/support-revocation-check]
     paths:
       - "V2rayNG/**"
       - ".github/workflows/joker-debug.yml"
+      - ".github/signing/**"
+      - ".github/workflows/joker-signed.yml"
       - "activation/**"
 
 permissions:
@@ -23,7 +25,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare integrated release-candidate checks
-        if: github.ref == 'refs/heads/beta/rc-validation'
+        if: github.ref == 'refs/heads/beta/rc-validation' || github.ref == 'refs/heads/beta/support-revocation-check'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y age
