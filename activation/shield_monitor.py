@@ -95,6 +95,32 @@ def backup_fresh(directory, now=None, max_age=36 * 3600):
         return False
 
 
+def endpoint_report():
+    """Local reachability only: never select or rewrite a user's VPN endpoint."""
+    endpoints = {}
+    for label, ip in zip(("primary", "reserve"), IPS):
+        port_open = tcp(ip, 443)
+        api_ok = api(ip, 8444, tls=True)
+        endpoints[label] = {
+            "tcp_443": port_open,
+            "subscription_api_tls": api_ok,
+            "vpn_handshake": "not_tested",
+        }
+    primary = endpoints["primary"]["tcp_443"]
+    reserve = endpoints["reserve"]["tcp_443"]
+    if primary and reserve:
+        state = "both_tcp_reachable"
+    elif primary:
+        state = "primary_tcp_only"
+    elif reserve:
+        state = "reserve_tcp_only_needs_device_test"
+    else:
+        state = "neither_tcp_reachable"
+    return {"state": state, "scope": "VPS-local",
+            "endpoints": endpoints, "automatic_switch": False,
+            "checked_at_unix": int(time.time())}
+
+
 def health(recover=False):
     checks = {}
     recovery = "not_requested"
@@ -125,10 +151,13 @@ def health(recover=False):
         checks["sync_recent"] = rc == 0 and int(stamp) > 0 and 0 <= age <= 180
     except ValueError:
         checks["sync_recent"] = False
-    for label, ip in zip(("primary", "reserve"), IPS):
-        checks[label + "_local_tcp"] = tcp(ip, 443)
+    reachability = endpoint_report()
+    for label, endpoint in reachability["endpoints"].items():
+        checks[label + "_local_tcp"] = endpoint["tcp_443"]
     checks["local_api_http"] = api("127.0.0.1", 8088)
-    checks["primary_api_https"] = api(IPS[0], 8444, tls=True)
+    checks["primary_api_https"] = reachability["endpoints"]["primary"]["subscription_api_tls"]
+    # The reserve TLS API is informational until its listener/certificate is provisioned.
+    # An open port or an unauthenticated API response cannot establish VPN readiness.
     try:
         count = db_counts()
         checks["ledger_read"] = True
@@ -141,7 +170,8 @@ def health(recover=False):
     checks["load_headroom"] = m["load_1m"] <= 2 * m["cpu_count"]
     report = {"status": "OK" if all(checks.values()) else "DEGRADED",
               "scope": "VPS-local; not an external VPN handshake",
-              "checks": checks, "metrics": m, "active_subscriptions": count, "recovery": recovery}
+              "checks": checks, "metrics": m, "active_subscriptions": count, "recovery": recovery,
+              "endpoint_reachability": reachability}
     tmp = STATE / "health.tmp"
     tmp.write_text(json.dumps(report, ensure_ascii=True) + "\n")
     os.replace(tmp, STATE / "health.json")
