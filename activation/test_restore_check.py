@@ -1,5 +1,7 @@
 import contextlib
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,6 +46,21 @@ class RestoreDrillTests(unittest.TestCase):
             db.commit()
         with self.assertRaises(ValueError):
             verify_backup(self.path)
+
+    def test_unusable_credential_fails_and_corrected_backup_passes(self):
+        owner = "a" * 64
+        script = Path(__file__).with_name("restore_check.py")
+        with contextlib.closing(sqlite3.connect(self.path)) as db:
+            db.execute("INSERT INTO members VALUES (?, ?)", (owner, 9999999999))
+            db.execute("INSERT INTO vpn_credentials VALUES (?, ?)", (owner, "invalid-test-uuid"))
+            db.commit()
+            before = self.path.read_bytes()
+            result = subprocess.run([sys.executable, script, self.path], capture_output=True, text=True, timeout=10)
+            self.assertEqual((result.returncode, result.stdout.strip(), result.stderr), (1, "RESTORE_DRILL_FAILED", ""))
+            self.assertEqual(before, self.path.read_bytes())
+            db.execute("UPDATE vpn_credentials SET uuid = ?", ("fd78901e-fc9c-4c9d-a6f4-2a83a434590b",))
+            db.commit()
+        verify_backup(self.path)
 
     def test_missing_file_not_created(self):
         missing = self.path.parent / "missing.sqlite3"

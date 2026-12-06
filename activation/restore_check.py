@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import time
+
+from vpn_sync import SyncError, desired_users
 
 REQUIRED = {
     "members": {"token_hash", "expires"},
@@ -30,8 +33,11 @@ def verify_backup(path):
                         raise ValueError("missing required schema")
                 if dst.execute("PRAGMA foreign_key_check").fetchone() is not None:
                     raise ValueError("foreign key check failed")
-                if dst.execute("SELECT 1 FROM members m LEFT JOIN vpn_credentials v ON m.token_hash=v.token_hash WHERE v.token_hash IS NULL LIMIT 1").fetchone() is not None:
-                    raise ValueError("member without credential")
+                # Use the live reconciler's read-only ledger parser on the disposable copy.
+                try:
+                    desired_users(target, int(time.time()))
+                except (SyncError, ValueError, TypeError, AttributeError) as error:
+                    raise ValueError("unusable subscription credentials") from error
                 # Exercise a write and rollback only on the disposable restored copy.
                 dst.execute("BEGIN IMMEDIATE")
                 dst.execute("CREATE TABLE joker_restore_probe (ok INTEGER)")
