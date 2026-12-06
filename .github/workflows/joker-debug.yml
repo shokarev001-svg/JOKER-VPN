@@ -3,7 +3,7 @@ name: Build JOKER VPN (debug)
 on:
   workflow_dispatch:
   push:
-    branches: [master, feature/joker-activation, beta/simple-onboarding, beta/local-support, beta/support-submit, beta/support-status, beta/support-diagnostics, beta/support-replies, beta/android-integrated]
+    branches: [master, feature/joker-activation, beta/simple-onboarding, beta/local-support, beta/support-submit, beta/support-status, beta/support-diagnostics, beta/support-replies, beta/android-integrated, beta/verified-preview]
     paths:
       - "V2rayNG/**"
       - ".github/workflows/joker-debug.yml"
@@ -21,6 +21,7 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
       - name: Test activation ledger
         run: python3 -m unittest discover -s activation -v
       - uses: actions/setup-java@v6.1.0
@@ -89,9 +90,12 @@ jobs:
           grep -q "application-label:'JOKER VPN Preview'" preview-badging.txt
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$APK"
           cp "$APK" preview-apk/JOKER-VPN-Preview-arm64-v8a.apk
+          (cd preview-apk && sha256sum JOKER-VPN-Preview-arm64-v8a.apk > APK.sha256)
+          printf '%s\n' "$GITHUB_SHA" > preview-apk/SOURCE_COMMIT
+          printf '%s\n' 'DEBUG PREVIEW ONLY — NOT A PRODUCTION RELEASE' > preview-apk/NOTICE.txt
       - name: Publish installable preview APK
         uses: actions/upload-artifact@v7
         with:
           name: JOKER-VPN-Preview-arm64-v8a
-          path: preview-apk/JOKER-VPN-Preview-arm64-v8a.apk
+          path: preview-apk/
           if-no-files-found: error
