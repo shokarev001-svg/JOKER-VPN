@@ -9,6 +9,7 @@ from pathlib import Path
 import secrets
 import sqlite3
 import time
+from admin_audit import record_action
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 FIELDS = {"app_version_code", "android_api", "problem", "profile_present",
@@ -131,6 +132,7 @@ class Inbox:
             if db.execute("SELECT 1 FROM tickets t JOIN ticket_owners o ON o.ticket=t.id WHERE t.id=? AND t.status='new'", (ticket,)).fetchone() is None:
                 return False
             db.execute("INSERT INTO ticket_replies VALUES (?,?) ON CONFLICT(ticket) DO UPDATE SET code=excluded.code", (ticket, code))
+            record_action(db, "SUPPORT_REPLY", int(self.clock()))
             return True
 
     def ticket_reply(self, ticket, owner):
@@ -140,7 +142,10 @@ class Inbox:
 
     def resolve(self, ticket):
         with self.connect() as db:
-            return db.execute("UPDATE tickets SET status='resolved' WHERE id=? AND status='new'", (ticket,)).rowcount == 1
+            changed = db.execute("UPDATE tickets SET status='resolved' WHERE id=? AND status='new'", (ticket,)).rowcount == 1
+            if changed:
+                record_action(db, "TICKET_RESOLVED", int(self.clock()))
+            return changed
 
 
 def handler(inbox, ledger_path=None):

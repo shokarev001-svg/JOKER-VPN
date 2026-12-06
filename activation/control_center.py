@@ -17,6 +17,7 @@ from collections import deque
 from urllib.parse import parse_qs
 
 from support_inbox import Inbox, REPLIES
+from admin_audit import render_audit
 from control_status import render_status
 from support_incidents import render_incidents
 from control_vouchers import issue_beta, BetaLimit, DuplicateRequest
@@ -102,6 +103,7 @@ button,a{{display:inline-block;background:#dfbd65;color:#16130c;font:inherit;bor
 {render_status(ledger_path, health_path)}
 {issue_form}
 {render_incidents(inbox)}
+{render_audit(inbox.path, ledger_path)}
 <section><div class="stat">Новые<strong>{counts.get("new",0)}</strong></div>
 <div class="stat">Решены<strong>{counts.get("resolved",0)}</strong></div></section>
 <a href="/">Обновить</a><p>Последние {len(tickets)} обращений (не более 100).</p>
@@ -255,7 +257,9 @@ def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=Fal
                 if not valid_csrf(csrf, form["csrf"][0]):
                     self.respond(403, "Invalid request")
                     return
-                inbox.resolve(ticket)
+                if not inbox.resolve(ticket):
+                    self.respond(409, "Ticket unavailable")
+                    return
             except (BetaLimit, DuplicateRequest):
                 self.respond(409, "Лимит бета-ключей или повтор запроса. Новый ключ не создан.")
                 return

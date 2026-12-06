@@ -11,6 +11,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+from admin_audit import record_action
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -128,6 +129,7 @@ class Ledger:
             db.execute("DELETE FROM vpn_credentials WHERE token_hash=?", (old_owner,))
             db.execute("DELETE FROM members WHERE token_hash=?", (old_owner,))
             db.execute("INSERT INTO revoked_tokens VALUES (?,?)", (old_owner,now))
+            record_action(db, "MEMBERSHIP_TRANSFERRED", now)
             return True
 
     def rotate_profile(self, owner):
@@ -140,8 +142,11 @@ class Ledger:
             if row is None or row[0] <= int(self.clock()):
                 return False
             # Keep the existing owner and redemption history; never disclose the new UUID here.
-            return db.execute("UPDATE vpn_credentials SET uuid=? WHERE token_hash=?",
-                              (str(uuid.uuid4()), owner)).rowcount == 1
+            changed = db.execute("UPDATE vpn_credentials SET uuid=? WHERE token_hash=?",
+                                 (str(uuid.uuid4()), owner)).rowcount == 1
+            if changed:
+                record_action(db, "PROFILE_ROTATED", int(self.clock()))
+            return changed
 
     def status(self, token, key=None, include_profile=False):
         if not isinstance(token, str) or not TOKEN.fullmatch(token):
