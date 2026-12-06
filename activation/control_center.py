@@ -20,7 +20,7 @@ from support_inbox import Inbox, REPLIES
 from admin_audit import render_audit
 from control_status import render_status
 from support_incidents import render_incidents
-from control_vouchers import issue_beta, BetaLimit, DuplicateRequest
+from control_vouchers import issue_beta, beta_count, BETA_LIMIT, BetaLimit, DuplicateRequest
 
 PASSWORD = re.compile(r"[0-9a-f]{48,128}")
 TICKET = re.compile(r"[0-9a-f]{24}")
@@ -82,13 +82,15 @@ def render(inbox, csrf, ledger_path=None, health_path=None, enable_beta=False):
     rows = "".join(cards) or "<p>Обращений пока нет.</p>"
     issue_form = ""
     if enable_beta and ledger_path is not None:
+        issued = beta_count(ledger_path)
         request_id = secrets.token_hex(16)
-        issue_form = (f'<article><h2>Бета-ключи (до 5)</h2><form method="post" action="/issue">'
+        disabled = " disabled" if issued >= BETA_LIMIT else ""
+        issue_form = (f'<article><h2>Бета-ключи (до {BETA_LIMIT})</h2><p>Выдано: {issued} из {BETA_LIMIT}. Осталось: {max(0, BETA_LIMIT-issued)}.</p><form method="post" action="/issue">'
                       f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
                       f'<input type="hidden" name="request_id" value="{request_id}">'
                       '<label>Срок <select name="days"><option value="1">1 день</option>'
-                      '<option value="7" selected>7 дней</option></select></label>'
-                      '<p>Ключ будет показан один раз.</p><button>Создать один ключ</button></form></article>')
+                      '<option value="7">7 дней</option><option value="30" selected>30 дней</option></select></label>'
+                      f'<p>Ключ будет показан один раз. Передайте его участнику лично в течение 7 дней.</p><button{disabled}>Создать один ключ</button></form></article>')
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JOKER CONTROL CENTER</title><style>
@@ -236,7 +238,7 @@ def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=Fal
                         self.respond(403, "Invalid request")
                         return
                     key = issue_beta(ledger_path, form["request_id"][0], int(form["days"][0]))
-                    self.respond(200, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><h1>Ключ создан</h1><p>Сохраните его приватно. Повторно ключ не показывается.</p><p><code>' + escape(key) + '</code></p><a href="/">Назад</a>')
+                    self.respond(200, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><h1>Ключ создан</h1><p>Сохраните его приватно. Повторно ключ не показывается.</p><p><label>Нажмите и удерживайте ключ для копирования <textarea readonly rows="3" style="width:100%;font-size:16px;box-sizing:border-box">' + escape(key) + '</textarea></label></p><a href="/">Назад</a>')
                     return
                 if self.path == "/reply":
                     if set(form) != {"ticket", "csrf", "code"} or form["code"][0] not in REPLIES:

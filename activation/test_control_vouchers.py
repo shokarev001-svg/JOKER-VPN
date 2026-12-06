@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from control_vouchers import issue_beta, BetaLimit, DuplicateRequest
+from control_vouchers import issue_beta, beta_count, BetaLimit, DuplicateRequest
 from server import Ledger, Rejected
 from admin_audit import read_actions
 
@@ -20,6 +20,19 @@ class BetaVoucherTests(unittest.TestCase):
 
     def issue(self, n, days=7):
         return issue_beta(self.path, f"{n:032x}", days, clock=lambda: self.now)
+
+    def test_thirty_day_invitation_and_count(self):
+        self.assertEqual(beta_count(self.path), 0)
+        key = self.issue(1, days=30)
+        self.assertEqual(beta_count(self.path), 1)
+        self.assertEqual(self.ledger.status("a" * 64, key)["remaining_days"], 30)
+        self.assertEqual(self.ledger.status("a" * 64, key)["remaining_days"], 30)
+        self.assertEqual(beta_count(self.path), 1)
+        for i in range(2, 6):
+            self.issue(i, days=30)
+        self.assertEqual(beta_count(self.path), 5)
+        with self.assertRaises(BetaLimit):
+            self.issue(6, days=30)
 
     def test_existing_redemption_contract(self):
         key = self.issue(1)
@@ -40,7 +53,7 @@ class BetaVoucherTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM vouchers").fetchone()[0], 5)
 
     def test_invalid_input_and_missing_database(self):
-        for days in (0, 30, True):
+        for days in (0, 31, 90, 365, True):
             with self.assertRaises(ValueError):
                 self.issue(1, days)
         missing = self.path.with_name("missing.sqlite3")
