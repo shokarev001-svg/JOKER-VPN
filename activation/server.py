@@ -82,7 +82,7 @@ class Ledger:
 
     @contextmanager
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=10)
+        db = sqlite3.connect(self.path, timeout=10, uri=getattr(self, '_uri', False))
         try:
             with db:
                 yield db
@@ -101,6 +101,19 @@ class Ledger:
             db.execute('INSERT INTO vouchers VALUES (?, ?, ?, NULL, NULL)',
                        (self.digest(key), days, int(self.clock()) + valid_days * DAY))
         return key
+
+    def rotate_profile(self, owner):
+        """Local administrator only. Rotate UUID without changing subscription dates."""
+        if not isinstance(owner, str) or not TOKEN.fullmatch(owner):
+            raise ValueError("invalid owner hash")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT expires FROM members WHERE token_hash=?", (owner,)).fetchone()
+            if row is None or row[0] <= int(self.clock()):
+                return False
+            # Keep the existing owner and redemption history; never disclose the new UUID here.
+            return db.execute("UPDATE vpn_credentials SET uuid=? WHERE token_hash=?",
+                              (str(uuid.uuid4()), owner)).rowcount == 1
 
     def status(self, token, key=None, include_profile=False):
         if not isinstance(token, str) or not TOKEN.fullmatch(token):
@@ -209,10 +222,34 @@ def main():
     issue = sub.add_parser('issue')
     issue.add_argument('--days', type=int, required=True)
     issue.add_argument('--valid-days', type=int, default=90)
+    rotate = sub.add_parser('rotate-profile', help='Local administrator only; owner hash is read from stdin')
+    rotate.add_argument('--confirm', action='store_true', required=True)
     serve = sub.add_parser('serve')
     serve.add_argument('--port', type=int, default=8088)
     serve.add_argument('--endpoint', default='/etc/joker-activation/vpn-endpoint.json')
     args = parser.parse_args()
+    if args.command == 'rotate-profile':
+        # Refuse to create an empty ledger or run migrations for an admin operation.
+        import sys
+        owner = sys.stdin.readline(66).strip()
+        if not TOKEN.fullmatch(owner):
+            print("PROFILE_ROTATION_REJECTED")
+            return 1
+        path = Path(args.database)
+        try:
+            if not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o077:
+                raise ValueError("private existing ledger required")
+            # Avoid constructor migrations; use the existing ledger schema in mode=rw.
+            ledger = Ledger.__new__(Ledger)
+            ledger.path, ledger.clock = path.absolute().as_uri() + "?mode=rw", time.time
+            ledger._uri = True
+            if ledger.rotate_profile(owner):
+                print("PROFILE_ROTATED_SYNC_REQUIRED")
+                return 0
+        except (OSError, sqlite3.Error, ValueError):
+            pass
+        print("PROFILE_ROTATION_REJECTED")
+        return 1
     Path(args.database).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     endpoint = None
     if args.command == 'serve' and Path(args.endpoint).exists():
@@ -225,4 +262,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
