@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from release_identity import CERTIFICATE, PACKAGE, apk_digest, verify_outputs
+from release_identity import CERTIFICATE, PACKAGE, apk_digest, verify_badging, verify_outputs
 
 GOOD_SIGN = "Verified using v2 scheme (APK Signature Scheme v2): true\nSigner #1 certificate SHA-256 digest: " + CERTIFICATE + "\n"
 GOOD_BADGING = "package: name='" + PACKAGE + "' versionCode='100123' versionName='2.3.14'\n"
@@ -27,6 +27,15 @@ class ReleaseIdentityTests(unittest.TestCase):
                 verify_outputs(GOOD_SIGN, badging)
         with self.assertRaises(ValueError):
             verify_outputs(GOOD_SIGN.replace("v2", "v1"), GOOD_BADGING)
+
+    def test_exact_build_version(self):
+        self.assertEqual(verify_badging(GOOD_BADGING, 100123), 100123)
+        self.assertEqual(verify_outputs(GOOD_SIGN, GOOD_BADGING, 100123), 100123)
+        for version in (100122, 100124):
+            with self.assertRaises(ValueError):
+                verify_badging(GOOD_BADGING, version)
+            with self.assertRaises(ValueError):
+                verify_outputs(GOOD_SIGN, GOOD_BADGING, version)
 
     def test_digest_changes_when_file_changes(self):
         with tempfile.TemporaryDirectory() as directory:
