@@ -34,12 +34,16 @@ class MembershipActivity : BaseComponentActivity() {
             owner.lifecycle.addObserver(observer)
             onDispose { owner.lifecycle.removeObserver(observer) }
         }
-        MembershipScreen(state, model::onAction, ::finish)
+        MembershipScreen(state, model::onAction, ::finish) {
+            // Only an explicit tap returns a connection request to the main activity.
+            setResult(RESULT_OK)
+            finish()
+        }
     }
 }
 
 @Composable
-private fun MembershipScreen(state: MembershipUiState, onAction: (MembershipAction) -> Unit, onBack: () -> Unit) {
+private fun MembershipScreen(state: MembershipUiState, onAction: (MembershipAction) -> Unit, onBack: () -> Unit, onConnect: () -> Unit) {
     // A voucher is transient secret input, deliberately not written to saved-instance state.
     var key by remember { mutableStateOf("") }
     val profileName = stringResource(R.string.joker_membership_profile_name)
@@ -67,7 +71,12 @@ private fun MembershipScreen(state: MembershipUiState, onAction: (MembershipActi
                     }
                 }
             }
-            if (state.profileSaved) Text(stringResource(R.string.joker_membership_profile_saved, profileName))
+            if (state.profileSaved && state.membership?.status == "active" && !state.loading) {
+                Text(stringResource(R.string.joker_membership_profile_saved, profileName))
+                Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.joker_connect))
+                }
+            }
             state.error?.let { error ->
                 Text(stringResource(when (error) {
                     MembershipError.UNAVAILABLE -> R.string.joker_membership_unavailable
@@ -85,7 +94,7 @@ private fun MembershipScreen(state: MembershipUiState, onAction: (MembershipActi
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                 enabled = state.configured && !state.loading, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Button(onClick = { onAction(MembershipAction.Redeem(key)) },
+            Button(onClick = { onAction(MembershipAction.Redeem(key, profileName)) },
                 enabled = state.configured && !state.loading, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.joker_membership_redeem))
             }
