@@ -12,6 +12,8 @@ import re
 import secrets
 import sqlite3
 import stat
+import time
+from collections import deque
 from urllib.parse import parse_qs
 
 from support_inbox import Inbox, REPLIES
@@ -106,9 +108,41 @@ button,a{{display:inline-block;background:#dfbd65;color:#16130c;font:inherit;bor
 {rows}</main></body></html>"""
 
 
-def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=False):
+class AuthGuard:
+    """Process-local global cooldown for the loopback-only single-threaded panel."""
+    LIMIT = 5
+    WINDOW = 60
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.failures = deque()
+        self.blocked_until = 0
+
+    def remaining(self):
+        now = self.clock()
+        return max(0, int(self.blocked_until - now + 0.999)) if now < self.blocked_until else 0
+
+    def failed(self):
+        now = self.clock()
+        while self.failures and self.failures[0] <= now - self.WINDOW:
+            self.failures.popleft()
+        self.failures.append(now)
+        if len(self.failures) >= self.LIMIT:
+            self.blocked_until = now + self.WINDOW
+            self.failures.clear()
+
+    def success(self):
+        self.failures.clear()
+
+
+def valid_csrf(expected, received):
+    return isinstance(received,str) and bool(re.fullmatch(r"[a-f0-9]{64}",received)) and hmac.compare_digest(expected,received)
+
+
+def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=False, clock=time.monotonic):
     expected = ("admin:" + password).encode("ascii")
     csrf = secrets.token_hex(32)
+    guard = AuthGuard(clock)
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -136,18 +170,30 @@ def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=Fal
 
         def allowed(self):
             host = f"127.0.0.1:{self.server.server_port}"
-            if self.headers.get("Host") != host:
+            if self.headers.get_all("Host", []) != [host]:
                 self.respond(400, "Invalid host")
                 return False
-            try:
-                auth = self.headers.get("Authorization", "")
-                if not auth.startswith("Basic ") or len(auth) > 512:
-                    raise ValueError()
-                value = base64.b64decode(auth[6:], validate=True)
-                if hmac.compare_digest(expected, value):
-                    return True
-            except (ValueError, binascii.Error):
-                pass
+            remaining = guard.remaining()
+            if remaining:
+                self.respond(429, "Authentication temporarily limited", [("Retry-After",str(remaining))])
+                return False
+            headers = self.headers.get_all("Authorization", [])
+            # A normal first browser challenge does not count as a failed password.
+            if headers:
+                try:
+                    if len(headers) != 1:
+                        raise ValueError()
+                    auth = headers[0]
+                    if not auth.startswith("Basic ") or len(auth) > 512:
+                        raise ValueError()
+                    value = base64.b64decode(auth[6:], validate=True)
+                    if hmac.compare_digest(expected, value):
+                        guard.success()
+                        return True
+                except (ValueError, binascii.Error):
+                    guard.failed()
+                else:
+                    guard.failed()
             self.respond(401, "Authentication required",
                          [("WWW-Authenticate", 'Basic realm="JOKER Control Center"')])
             return False
@@ -169,7 +215,7 @@ def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=Fal
             if self.path not in ("/resolve", "/issue", "/reply") or (self.path == "/issue" and not (enable_beta and ledger_path is not None)):
                 self.respond(404, "Not found")
                 return
-            if self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}":
+            if self.headers.get_all("Origin", []) != [f"http://127.0.0.1:{self.server.server_port}"]:
                 self.respond(403, "Invalid origin")
                 return
             try:
@@ -184,7 +230,7 @@ def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=Fal
                 if self.path == "/issue":
                     if set(form) != {"csrf", "request_id", "days"}:
                         raise ValueError()
-                    if not hmac.compare_digest(csrf, form["csrf"][0]):
+                    if not valid_csrf(csrf, form["csrf"][0]):
                         self.respond(403, "Invalid request")
                         return
                     key = issue_beta(ledger_path, form["request_id"][0], int(form["days"][0]))
@@ -193,7 +239,7 @@ def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=Fal
                 if self.path == "/reply":
                     if set(form) != {"ticket", "csrf", "code"} or form["code"][0] not in REPLIES:
                         raise ValueError()
-                    if not hmac.compare_digest(csrf, form["csrf"][0]):
+                    if not valid_csrf(csrf, form["csrf"][0]):
                         self.respond(403, "Invalid request")
                         return
                     if not inbox.set_reply(form["ticket"][0], form["code"][0]):
@@ -206,7 +252,7 @@ def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=Fal
                 ticket = form["ticket"][0]
                 if not TICKET.fullmatch(ticket):
                     raise ValueError()
-                if not hmac.compare_digest(csrf, form["csrf"][0]):
+                if not valid_csrf(csrf, form["csrf"][0]):
                     self.respond(403, "Invalid request")
                     return
                 inbox.resolve(ticket)
