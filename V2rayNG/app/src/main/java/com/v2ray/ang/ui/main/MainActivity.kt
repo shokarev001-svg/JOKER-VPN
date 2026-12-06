@@ -83,8 +83,26 @@ class MainActivity : HelperBaseComponentActivity() {
         }
 
     private val membershipActivityLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             mainViewModel.onAction(MainAction.RefreshGroups)
+            if (result.resultCode != RESULT_OK) return@registerForActivityResult
+            // Do not silently replace/restart an existing live connection.
+            if (mainViewModel.uiState.value.isRunning || !SettingsManager.isVpnMode()) {
+                toast(R.string.toast_action_not_allowed)
+                return@registerForActivityResult
+            }
+            val guid = MmkvManager.MEMBERSHIP_PROFILE_GUID
+            if (MmkvManager.decodeServerConfig(guid) == null) {
+                toast(R.string.toast_config_file_invalid)
+                return@registerForActivityResult
+            }
+            mainViewModel.updateSelectedGuid(guid)
+            if (MmkvManager.getSelectServer() != guid) {
+                mainViewModel.refreshSelectedGuid()
+                toast(R.string.toast_config_file_invalid)
+                return@registerForActivityResult
+            }
+            requestServiceStart()
         }
 
     private val settingsActivityLauncher =

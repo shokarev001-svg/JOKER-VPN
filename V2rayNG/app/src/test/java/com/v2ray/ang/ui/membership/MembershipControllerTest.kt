@@ -12,6 +12,7 @@ class MembershipControllerTest {
         var receivedName: String? = null
         var result = Membership("inactive", 0)
         var failure: MembershipError? = null
+        var profileFailure: MembershipError? = null
         var gate: CompletableDeferred<Unit>? = null
         override suspend fun fetch(key: String?): Membership {
             calls++
@@ -22,6 +23,7 @@ class MembershipControllerTest {
         }
         override suspend fun prepareProfile(name: String): Membership {
             receivedName = name
+            profileFailure?.let { throw MembershipException(it) }
             return fetch(null)
         }
     }
@@ -142,6 +144,49 @@ class MembershipControllerTest {
             assertTrue(controller.state.value.loading)
             scope.cancel()
             source.gate!!.complete(Unit)
+            assertFalse(controller.state.value.profileSaved)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun redemptionAutomaticallyPreparesPersonalProfile() {
+        val source = Source().apply { result = Membership("active", 7) }
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        try {
+            val controller = MembershipController(source, scope)
+            controller.onAction(MembershipAction.Redeem("JOKER-" + "A".repeat(48), "JOKER"))
+            assertEquals(2, source.calls)
+            assertEquals("JOKER", source.receivedName)
+            assertTrue(controller.state.value.profileSaved)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun profileFailureAfterRedemptionPreservesMembershipAndAllowsRetry() {
+        val source = Source().apply {
+            result = Membership("active", 7)
+            profileFailure = MembershipError.NETWORK
+        }
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        try {
+            val controller = MembershipController(source, scope)
+            controller.onAction(MembershipAction.Redeem("JOKER-" + "A".repeat(48), "JOKER"))
+            assertEquals(Membership("active", 7), controller.state.value.membership)
+            assertEquals(MembershipError.NETWORK, controller.state.value.error)
+            assertFalse(controller.state.value.profileSaved)
+            source.profileFailure = null
+            controller.onAction(MembershipAction.PrepareProfile("JOKER"))
+            assertTrue(controller.state.value.profileSaved)
+            assertNull(controller.state.value.error)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun inactiveRedemptionDoesNotPrepareProfile() {
+        val source = Source()
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        try {
+            val controller = MembershipController(source, scope)
+            controller.onAction(MembershipAction.Redeem("JOKER-" + "A".repeat(48), "JOKER"))
+            assertEquals(1, source.calls)
+            assertNull(source.receivedName)
             assertFalse(controller.state.value.profileSaved)
         } finally { scope.cancel() }
     }

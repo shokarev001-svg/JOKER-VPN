@@ -2,30 +2,30 @@ name: Build JOKER VPN (permanent signature)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/joker-activation]
-    paths: [.github/workflows/joker-signed.yml, V2rayNG/**, activation/**]
+    inputs:
+      approve_signing:
+        description: "Explicitly authorize permanent APK signing after review"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: joker-permanent-signing
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/feature/joker-activation'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           submodules: recursive
           fetch-depth: 0
-      - name: Require permanent signing key
-        env:
-          JOKER_SIGNING_JSON: ${{ secrets.JOKER_SIGNING_JSON }}
-        run: python3 .github/signing/restore.py
+          persist-credentials: false
       - uses: actions/setup-java@v6.1.0
         with:
           distribution: temurin
@@ -83,13 +83,72 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:testPlaystoreDebugUnitTest --tests '*Membership*Test' --no-daemon
           ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin :app:assemblePlaystoreDebug :app:assemblePlaystoreRelease --no-daemon
+      - name: Prepare unsigned artifact
+        run: |
+          set -euo pipefail
+          mkdir -p unsigned-apk
+          APK=$(find V2rayNG/app/build/outputs/apk/playstore/release -name '*arm64-v8a.apk' -print -quit)
+          test -n "$APK"
+          cp "$APK" unsigned-apk/JOKER-unsigned.apk
+          (cd unsigned-apk && sha256sum JOKER-unsigned.apk > SHA256SUMS)
+      - name: Upload unsigned artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: joker-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: unsigned-apk/
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    if: github.ref == 'refs/heads/feature/joker-activation' && inputs.approve_signing == true
+    environment: joker-production-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/signing
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '14742923'
+          packages: 'build-tools;37.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: joker-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: unsigned-apk
+      - name: Verify artifact and app identity before restoring signing key
+        run: |
+          set -euo pipefail
+          test -f unsigned-apk/JOKER-unsigned.apk
+          test -f unsigned-apk/SHA256SUMS
+          test "$(wc -l < unsigned-apk/SHA256SUMS)" -eq 1
+          grep -Eq '^[0-9a-f]{64}  JOKER-unsigned.apk$' unsigned-apk/SHA256SUMS
+          (cd unsigned-apk && sha256sum -c SHA256SUMS)
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging unsigned-apk/JOKER-unsigned.apk > "$RUNNER_TEMP/unsigned-badging.txt"
+          PYTHONPATH=.github/signing python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from release_identity import playstore_arm64_version, verify_badging
+          expected = playstore_arm64_version(int(os.environ['GITHUB_RUN_NUMBER']))
+          verify_badging((Path(os.environ['RUNNER_TEMP']) / 'unsigned-badging.txt').read_text(), expected)
+          with Path(os.environ['GITHUB_ENV']).open('a') as env:
+              env.write(f'JOKER_EXPECTED_VERSION={expected}\n')
+          PY
+      - name: Require permanent signing key
+        env:
+          JOKER_SIGNING_JSON: ${{ secrets.JOKER_SIGNING_JSON }}
+        run: python3 .github/signing/restore.py
       - name: Sign and verify permanent APK
         run: |
           set -euo pipefail
           mkdir -p signed-apk
-          APK=$(find V2rayNG/app/build/outputs/apk/playstore/release -name '*arm64-v8a.apk' -print -quit)
-          test -n "$APK"
+          APK=unsigned-apk/JOKER-unsigned.apk
+          test -s "$APK"
           TOOLS="$ANDROID_HOME/build-tools/37.0.0"
+          # Pin the certificate observed in the previously successful permanent release.
+          test "$(cat "$RUNNER_TEMP/joker-signing/certificate.sha256")" = "5294fbb0c2b0221418464f8e2a70ce3ec1908f5a2b18e9b7786f490cb494adf8"
           # apksigner consumes password files sequentially; use a separate file for the key.
           cp "$RUNNER_TEMP/joker-signing/password" "$RUNNER_TEMP/joker-signing/key-password"
           "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/joker-signing/key.p12" --ks-key-alias joker \
@@ -118,8 +177,14 @@ jobs:
           fi
           cp "$RUNNER_TEMP/joker-signing/certificate.sha256" signed-apk/signing-certificate.sha256
           sha256sum signed-apk/JOKER-VPN-arm64-v8a.apk > signed-apk/APK.sha256
+      - name: Generate official release identity
+        run: |
+          python3 .github/signing/release_identity.py signed-apk/JOKER-VPN-arm64-v8a.apk \
+            --tools "$ANDROID_HOME/build-tools/37.0.0" \
+            --expected-version "${JOKER_EXPECTED_VERSION:?}" \
+            --source-commit "$GITHUB_SHA" --manifest signed-apk/release-identity.json
       - name: Upload signed phone APK
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: JOKER-VPN-permanent-arm64-v8a
           path: signed-apk/

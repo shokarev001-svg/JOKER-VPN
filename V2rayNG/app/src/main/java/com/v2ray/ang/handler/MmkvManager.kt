@@ -57,8 +57,10 @@ object MmkvManager {
     }
 
     /** An installation-local profile GUID, deliberately unrelated to the secret VLESS UUID. */
+    const val MEMBERSHIP_PROFILE_GUID = "f8748590b67a4f60a37f4281364f403a"
+
     fun saveMembershipProfile(config: ProfileItem): String = withProfileIndexLock {
-        val guid = "f8748590b67a4f60a37f4281364f403a"
+        val guid = MEMBERSHIP_PROFILE_GUID
         val oldPayload = profileFullStorage.decodeString(guid)
         val previous = decodeServerConfig(guid)
         val profile = config.copy(subscriptionId = previous?.subscriptionId.orEmpty())

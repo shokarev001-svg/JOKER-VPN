@@ -24,7 +24,7 @@ data class MembershipUiState(
 
 sealed interface MembershipAction {
     data object Refresh : MembershipAction
-    data class Redeem(val key: String) : MembershipAction
+    data class Redeem(val key: String, val profileName: String? = null) : MembershipAction
     data class PrepareProfile(val name: String) : MembershipAction
 }
 
@@ -47,7 +47,13 @@ class MembershipController(private val source: MembershipSource, private val sco
             mutableState.value = state.value.copy(error = MembershipError.PROFILE_UNAVAILABLE, profileSaved = false)
             return
         }
-        val key = (action as? MembershipAction.Redeem)?.key?.trim()?.uppercase(Locale.ROOT)
+        val redemption = action as? MembershipAction.Redeem
+        val profileName = redemption?.profileName
+        if (profileName != null && (profileName.isBlank() || profileName.length > 100)) {
+            mutableState.value = state.value.copy(error = MembershipError.PROFILE_UNAVAILABLE, profileSaved = false)
+            return
+        }
+        val key = redemption?.key?.trim()?.uppercase(Locale.ROOT)
         if (key != null && !Regex("JOKER-[A-F0-9]{48}").matches(key)) {
             mutableState.value = state.value.copy(error = MembershipError.INVALID_KEY)
             return
@@ -57,8 +63,21 @@ class MembershipController(private val source: MembershipSource, private val sco
         scope.launch {
             try {
                 val membership = if (action is MembershipAction.PrepareProfile) source.prepareProfile(action.name) else source.fetch(key)
-                mutableState.value = MembershipUiState(true, membership = membership,
-                    profileSaved = action is MembershipAction.PrepareProfile)
+                if (redemption != null && profileName != null && membership.status == "active") {
+                    // Redemption and profile retrieval are separate requests. A profile failure
+                    // must not conceal a successful redemption or require another voucher.
+                    try {
+                        val prepared = source.prepareProfile(profileName)
+                        mutableState.value = MembershipUiState(true, membership = prepared,
+                            profileSaved = prepared.status == "active")
+                    } catch (error: MembershipException) {
+                        mutableState.value = MembershipUiState(true, membership = membership,
+                            error = error.reason)
+                    }
+                } else {
+                    mutableState.value = MembershipUiState(true, membership = membership,
+                        profileSaved = action is MembershipAction.PrepareProfile && membership.status == "active")
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: MembershipException) {
