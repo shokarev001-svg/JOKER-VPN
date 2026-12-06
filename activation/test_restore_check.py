@@ -62,6 +62,45 @@ class RestoreDrillTests(unittest.TestCase):
             db.commit()
         verify_backup(self.path)
 
+    def test_valid_unused_and_redeemed_vouchers(self):
+        ledger = Ledger(self.path, clock=lambda: 1700000000)
+        ledger.issue(7)
+        used = ledger.issue(7)
+        ledger.status("b" * 64, used)
+        before = self.path.read_bytes()
+        verify_backup(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_logically_invalid_vouchers_rejected(self):
+        cases = [
+            ("bad-hash", 7, 1800000000, None, None),
+            ("a" * 64, 0, 1800000000, None, None),
+            ("a" * 64, 366, 1800000000, None, None),
+            ("a" * 64, 7, -1, None, None),
+            ("a" * 64, 7, 1800000000, None, 1700000000),
+            ("a" * 64, 7, 1800000000, "b" * 64, None),
+            ("a" * 64, 7, 1800000000, "b" * 64, 1700000000),
+        ]
+        for row in cases:
+            with self.subTest(case=cases.index(row)):
+                with contextlib.closing(sqlite3.connect(self.path)) as db:
+                    db.execute("DELETE FROM vouchers")
+                    db.execute("INSERT INTO vouchers VALUES (?, ?, ?, ?, ?)", row)
+                    db.commit()
+                before = self.path.read_bytes()
+                with self.assertRaisesRegex(ValueError, "unusable voucher records"):
+                    verify_backup(self.path)
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_redeemed_at_deadline_rejected(self):
+        ledger = Ledger(self.path, clock=lambda: 1700000000)
+        ledger.status("b" * 64, ledger.issue(7))
+        with contextlib.closing(sqlite3.connect(self.path)) as db:
+            db.execute("UPDATE vouchers SET redeemed = redeem_before")
+            db.commit()
+        with self.assertRaisesRegex(ValueError, "unusable voucher records"):
+            verify_backup(self.path)
+
     def test_missing_file_not_created(self):
         missing = self.path.parent / "missing.sqlite3"
         with self.assertRaises(OSError):
