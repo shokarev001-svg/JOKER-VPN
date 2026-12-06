@@ -1,0 +1,5 @@
+# Integrated Android beta candidate
+
+Combines the support/activation stack at a78af72a4d1544d6aa4fe50e44d30b867f6c8f45 with the seven nonoverlapping restore/SHIELD files from 3f3a46e7bb75e4f342f1eb62d2e46a1df91d2129. Neither original branch nor production is modified. Integration regression exercises two disposable accounts, voucher redemption, authenticated reports, incident signal, deduplicated local alert, administrator reply, owner isolation, resolution. Android CI produces a separately packaged debug preview, not a release-signed upgrade.
+
+Release blockers: passing combined CI; verified separate preview on physical Android Wi-Fi and mobile data; production signed build; authenticated TLS routes and least-privilege services; backup/restore of activation and support state; retention and deletion; review logs and privacy/licensing; recovery/revocation tests; no actual beta vouchers until accepted. Support delivery and alert timer are not installed. No claim of live server status or verified VPN handshake. iOS deferred.

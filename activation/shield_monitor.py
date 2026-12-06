@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import time
@@ -73,6 +74,53 @@ def metrics():
             "disk_free_pct": round(100 * disk.free / disk.total, 1)}
 
 
+def backup_fresh(directory, now=None, max_age=36 * 3600):
+    """Check that the latest scheduled backup is recent and protected, not its contents."""
+    now = time.time() if now is None else now
+    try:
+        mode = directory.lstat().st_mode
+        if not stat.S_ISDIR(mode) or mode & 0o077:
+            return False
+        candidates = sorted(directory.glob("ledger-*.sqlite3"), reverse=True)
+        if not candidates:
+            return False
+        latest = candidates[0]
+        meta = latest.lstat()
+        if not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o077 or meta.st_size <= 0:
+            return False
+        stamp = datetime.datetime.strptime(latest.name, "ledger-%Y%m%dT%H%M%S%fZ.sqlite3")
+        age = now - stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
+        return 0 <= age <= max_age
+    except (OSError, ValueError):
+        return False
+
+
+def endpoint_report():
+    """Local reachability only: never select or rewrite a user's VPN endpoint."""
+    endpoints = {}
+    for label, ip in zip(("primary", "reserve"), IPS):
+        port_open = tcp(ip, 443)
+        api_ok = api(ip, 8444, tls=True)
+        endpoints[label] = {
+            "tcp_443": port_open,
+            "subscription_api_tls": api_ok,
+            "vpn_handshake": "not_tested",
+        }
+    primary = endpoints["primary"]["tcp_443"]
+    reserve = endpoints["reserve"]["tcp_443"]
+    if primary and reserve:
+        state = "both_tcp_reachable"
+    elif primary:
+        state = "primary_tcp_only"
+    elif reserve:
+        state = "reserve_tcp_only_needs_device_test"
+    else:
+        state = "neither_tcp_reachable"
+    return {"state": state, "scope": "VPS-local",
+            "endpoints": endpoints, "automatic_switch": False,
+            "checked_at_unix": int(time.time())}
+
+
 def health(recover=False):
     checks = {}
     recovery = "not_requested"
@@ -93,6 +141,8 @@ def health(recover=False):
     checks["docker"] = service("docker.service") == "active"
     checks["xray_container"] = command("docker", "inspect", "-f", "{{.State.Running}}", "amnezia-xray") == (0, "true")
     checks["sync_timer"] = service("joker-vpn-sync.timer") == "active"
+    checks["backup_timer"] = service("joker-shield-backup.timer") == "active"
+    checks["backup_recent_protected"] = backup_fresh(STATE / "backups")
     rc, result = command("systemctl", "show", "joker-vpn-sync.service", "-p", "Result", "--value")
     checks["sync_last_result"] = rc == 0 and result == "success"
     rc, stamp = command("systemctl", "show", "joker-vpn-sync.service", "-p", "ExecMainExitTimestampMonotonic", "--value")
@@ -101,10 +151,13 @@ def health(recover=False):
         checks["sync_recent"] = rc == 0 and int(stamp) > 0 and 0 <= age <= 180
     except ValueError:
         checks["sync_recent"] = False
-    for label, ip in zip(("primary", "reserve"), IPS):
-        checks[label + "_local_tcp"] = tcp(ip, 443)
+    reachability = endpoint_report()
+    for label, endpoint in reachability["endpoints"].items():
+        checks[label + "_local_tcp"] = endpoint["tcp_443"]
     checks["local_api_http"] = api("127.0.0.1", 8088)
-    checks["primary_api_https"] = api(IPS[0], 8444, tls=True)
+    checks["primary_api_https"] = reachability["endpoints"]["primary"]["subscription_api_tls"]
+    # The reserve TLS API is informational until its listener/certificate is provisioned.
+    # An open port or an unauthenticated API response cannot establish VPN readiness.
     try:
         count = db_counts()
         checks["ledger_read"] = True
@@ -117,7 +170,8 @@ def health(recover=False):
     checks["load_headroom"] = m["load_1m"] <= 2 * m["cpu_count"]
     report = {"status": "OK" if all(checks.values()) else "DEGRADED",
               "scope": "VPS-local; not an external VPN handshake",
-              "checks": checks, "metrics": m, "active_subscriptions": count, "recovery": recovery}
+              "checks": checks, "metrics": m, "active_subscriptions": count, "recovery": recovery,
+              "endpoint_reachability": reachability}
     tmp = STATE / "health.tmp"
     tmp.write_text(json.dumps(report, ensure_ascii=True) + "\n")
     os.replace(tmp, STATE / "health.json")
@@ -126,7 +180,12 @@ def health(recover=False):
 
 
 def backup(source=DB, directory=STATE / "backups", keep=7):
+    if type(keep) is not int or keep < 1:
+        raise ValueError("backup retention must be positive")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mode = directory.lstat().st_mode
+    if not stat.S_ISDIR(mode) or mode & 0o077:
+        raise OSError("backup directory must be protected")
     if shutil.disk_usage(directory).free < max(source.stat().st_size * 3, 32 * 1024 * 1024):
         raise OSError("insufficient backup space")
     fd, name = tempfile.mkstemp(prefix=".ledger-", dir=directory)
