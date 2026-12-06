@@ -11,6 +11,14 @@ PACKAGE = "com.joker.vpn.app"
 MAX_APK = 512 * 1024 * 1024
 
 
+def playstore_arm64_version(run_number):
+    # Play Store adds its ABI offset to the signed workflow's Gradle versionCode.
+    version = 4_000_000 + 100_000 + run_number
+    if run_number < 1 or version >= 1_000_000_000:
+        raise ValueError("unexpected official run number")
+    return version
+
+
 def apk_digest(path):
     if not path.is_file() or not 0 < path.stat().st_size <= MAX_APK:
         raise ValueError("invalid APK file size")
