@@ -1,0 +1,3 @@
+# Support status prototype
+
+Authenticated POST /v1/support/status returns only ticket ID and new/resolved for its owning active subscription. Unknown and foreign ticket IDs return identical 404. Expired subscription cannot check status; manual private support remains. No public deployment. Android saves one recent ID in noBackupFilesDir, explicitly refreshes status and allows a new ticket after resolution. No background polling, reply content, multiple-ticket history or recovery after app data loss. Requires routing this exact path to authenticated support endpoint, TLS, device verification and retention policy before enabling.

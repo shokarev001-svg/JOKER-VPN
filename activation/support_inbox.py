@@ -112,6 +112,15 @@ class Inbox:
             rows = db.execute("SELECT id, created, status, report FROM tickets ORDER BY created DESC, id LIMIT ?", (limit,)).fetchall()
         return [dict(id=i, created=t, status=s, report=json.loads(r)) for i, t, s, r in rows]
 
+    def ticket_status(self, ticket, owner):
+        if not isinstance(ticket, str) or not re.fullmatch(r"[0-9a-f]{24}", ticket):
+            raise ValueError("invalid ticket")
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT t.status FROM tickets t JOIN ticket_owners o ON o.ticket=t.id "
+                "WHERE t.id=? AND o.owner=?", (ticket, owner)).fetchone()
+        return row[0] if row else None
+
     def resolve(self, ticket):
         with self.connect() as db:
             return db.execute("UPDATE tickets SET status='resolved' WHERE id=? AND status='new'", (ticket,)).rowcount == 1
@@ -136,7 +145,7 @@ def handler(inbox, ledger_path=None):
             self.wfile.write(body)
 
         def do_POST(self):
-            if self.path != "/v1/support":
+            if self.path not in ("/v1/support", "/v1/support/status") or (self.path == "/v1/support/status" and ledger_path is None):
                 return self.reply(404, {"error": "not_found"})
             try:
                 owner = None
@@ -151,6 +160,13 @@ def handler(inbox, ledger_path=None):
                 if not 0 < size <= MAX_BODY:
                     raise ValueError()
                 report = json.loads(self.rfile.read(size))
+                if self.path == "/v1/support/status":
+                    if type(report) is not dict or set(report) != {"ticket"}:
+                        raise ValueError()
+                    status = inbox.ticket_status(report["ticket"], owner)
+                    if status is None:
+                        return self.reply(404, {"error": "not_found"})
+                    return self.reply(200, {"ticket": report["ticket"], "status": status})
                 ticket = inbox.submit(report, owner)
             except (ValueError, UnicodeError, OSError):
                 return self.reply(400, {"error": "invalid_report"})

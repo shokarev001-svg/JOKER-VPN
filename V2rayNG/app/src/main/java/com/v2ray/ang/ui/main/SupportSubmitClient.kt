@@ -41,6 +41,17 @@ internal fun parseSupportTicket(success: Boolean, response: String): String {
     return ticket
 }
 
+internal fun parseSupportStatus(success: Boolean, response: String, expectedTicket: String): String {
+    if (!success) throw IOException("Support status failed")
+    val json = JSONObject(response)
+    val status = json.optString("status")
+    if (!Regex("[0-9a-f]{24}").matches(expectedTicket) ||
+        json.optString("ticket") != expectedTicket || status !in setOf("new", "resolved")) {
+        throw IOException("Invalid support status")
+    }
+    return status
+}
+
 internal class SupportSubmitClient {
     // Reuse the trusted activation origin only. Never accept a URL from a report or user input.
     private val base = BuildConfig.JOKER_ACTIVATION_URL.trimEnd('/')
@@ -49,6 +60,16 @@ internal class SupportSubmitClient {
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
         .callTimeout(20, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).build()
+
+    suspend fun status(ticket: String): String = withContext(Dispatchers.IO) {
+        if (!configured || !Regex("[0-9a-f]{24}").matches(ticket)) throw IOException("Support disabled or invalid ticket")
+        val token = MmkvManager.getOrCreateMembershipToken()
+        val request = Request.Builder().url(base + "/v1/support/status")
+            .header("Authorization", "Bearer $token")
+            .post(JSONObject().put("ticket", ticket).toString().toRequestBody("application/json".toMediaType())).build()
+        val (success, response) = MembershipRepository().awaitResponse(http.newCall(request))
+        parseSupportStatus(success, response, ticket)
+    }
 
     suspend fun submit(payload: SupportPayload): String = withContext(Dispatchers.IO) {
         if (!configured) throw IOException("Support disabled")

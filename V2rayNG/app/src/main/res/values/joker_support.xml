@@ -11,4 +11,11 @@
     <string name="joker_support_direct_send">Send to JOKER Support</string>
     <string name="joker_support_ticket">Ticket: %1$s</string>
     <string name="joker_support_direct_failed">No confirmation received. The request may have been accepted. Do not retry repeatedly; contact private support using the report.</string>
+    <string name="joker_support_status_new">Status: awaiting review</string>
+    <string name="joker_support_status_resolved">Status: resolved</string>
+    <string name="joker_support_status_unknown">Status: not checked</string>
+    <string name="joker_support_status_refresh">Check status</string>
+    <string name="joker_support_status_failed">Unable to check status. No new report was sent.</string>
+    <string name="joker_support_storage_failed">Unable to save or clear the ticket on this device.</string>
+    <string name="joker_support_new_ticket">Create a new ticket</string>
 </resources>
