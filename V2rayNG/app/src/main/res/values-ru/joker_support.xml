@@ -18,4 +18,12 @@
     <string name="joker_support_status_failed">Не удалось проверить статус. Новая заявка не отправлена.</string>
     <string name="joker_support_storage_failed">Не удалось сохранить или удалить номер заявки на устройстве.</string>
     <string name="joker_support_new_ticket">Создать новое обращение</string>
+    <string name="joker_support_advice_title">Рекомендуемое действие (по локальным данным)</string>
+    <string name="joker_support_advice_subscription">Откройте раздел подписки и проверьте активацию. Не оплачивайте повторно до проверки.</string>
+    <string name="joker_support_advice_profile">Откройте раздел подписки и загрузите личный профиль. Не удаляйте существующие профили.</string>
+    <string name="joker_support_advice_connect">Проверьте доступность интернета без VPN, затем нажмите «Подключиться» и подтвердите разрешение Android.</string>
+    <string name="joker_support_advice_wait">Дождитесь окончания проверки соединения.</string>
+    <string name="joker_support_advice_test">Запустите проверку соединения на главном экране. Работающий сервис не гарантирует доступ в интернет.</string>
+    <string name="joker_support_advice_network">Если это безопасно и доступно, сравните Wi-Fi и мобильный интернет, затем выполните проверку соединения.</string>
+    <string name="joker_support_advice_contact">Передайте краткий диагностический отчёт в поддержку.</string>
 </resources>

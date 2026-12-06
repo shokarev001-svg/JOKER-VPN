@@ -18,4 +18,12 @@
     <string name="joker_support_status_failed">Unable to check status. No new report was sent.</string>
     <string name="joker_support_storage_failed">Unable to save or clear the ticket on this device.</string>
     <string name="joker_support_new_ticket">Create a new ticket</string>
+    <string name="joker_support_advice_title">Suggested next step (local checks only)</string>
+    <string name="joker_support_advice_subscription">Open Subscription and check activation. Do not buy again before checking.</string>
+    <string name="joker_support_advice_profile">Open Subscription and download the personal profile. Do not delete existing profiles.</string>
+    <string name="joker_support_advice_connect">Check that the internet works without VPN, then use Connect and confirm Android permission.</string>
+    <string name="joker_support_advice_wait">Wait for the connection test to finish.</string>
+    <string name="joker_support_advice_test">Run the connection test on the home screen. A running service does not guarantee internet access.</string>
+    <string name="joker_support_advice_network">If safe and available, compare Wi-Fi and mobile data, then run the connection test.</string>
+    <string name="joker_support_advice_contact">Share the limited diagnostic report with support.</string>
 </resources>
