@@ -3,9 +3,11 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from control_vouchers import issue_beta, BetaLimit, DuplicateRequest
-from server import Ledger
+from server import Ledger, Rejected
+from admin_audit import read_actions
 
 
 class BetaVoucherTests(unittest.TestCase):
@@ -57,3 +59,51 @@ class BetaVoucherTests(unittest.TestCase):
             outcomes = list(pool.map(run, range(4)))
         self.assertEqual(outcomes.count("created"), 1)
         self.assertEqual(outcomes.count("duplicate"), 3)
+
+    def test_concurrent_distinct_requests_never_exceed_five(self):
+        def run(n):
+            try:
+                return self.issue(n)
+            except BetaLimit:
+                return None
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = list(pool.map(run, range(10)))
+        keys = [key for key in outcomes if key is not None]
+        self.assertEqual(len(keys), 5)
+        self.assertEqual(len(set(keys)), 5)
+        with self.ledger.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM beta_issuance").fetchone()[0], 5)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM vouchers").fetchone()[0], 5)
+        self.assertEqual(len(read_actions(self.path)), 5)
+
+    def test_five_independent_members_and_no_cross_redemption(self):
+        keys = [self.issue(n, days=1 if n == 0 else 7) for n in range(5)]
+        tokens = [f"{n+1:064x}" for n in range(5)]
+        for n, (token, key) in enumerate(zip(tokens, keys)):
+            days = 1 if n == 0 else 7
+            self.assertEqual(self.ledger.status(token, key)["remaining_days"], days)
+            self.assertEqual(self.ledger.status(token, key)["remaining_days"], days)
+        for n, token in enumerate(tokens):
+            with self.assertRaisesRegex(Rejected, "^used_key$"):
+                self.ledger.status(token, keys[(n+1) % 5])
+            self.assertEqual(self.ledger.status(token)["remaining_days"], 1 if n == 0 else 7)
+        with self.ledger.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(DISTINCT uuid) FROM vpn_credentials").fetchone()[0], 5)
+
+    def test_unredeemed_beta_key_expires_at_deadline(self):
+        key = self.issue(1)
+        self.now += 7 * 86400
+        with self.assertRaisesRegex(Rejected, "^expired_key$"):
+            self.ledger.status("a" * 64, key)
+        self.assertEqual(self.ledger.status("a" * 64)["status"], "inactive")
+
+    def test_audit_failure_rolls_back_issuance(self):
+        self.issue(1)
+        with patch("control_vouchers.record_action", side_effect=sqlite3.OperationalError("synthetic audit failure")):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.issue(2)
+        with self.ledger.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM vouchers").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM beta_issuance").fetchone()[0], 1)
+        self.issue(2)
+        self.assertEqual(len(read_actions(self.path)), 2)
