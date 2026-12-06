@@ -31,7 +31,9 @@ def active_owner(path, authorization, now):
     uri = Path(path).absolute().as_uri() + '?mode=ro'
     with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
         db.execute('PRAGMA query_only=ON')
-        row = db.execute('SELECT 1 FROM members WHERE token_hash=? AND expires>?', (digest, now)).fetchone()
+        row = db.execute('SELECT 1 FROM members WHERE token_hash=? AND expires>? '
+                         'AND NOT EXISTS (SELECT 1 FROM revoked_tokens WHERE token_hash=?)',
+                         (digest, now, digest)).fetchone()
     if row is None:
         return None
     # Domain-separated pseudonym; never store the token or activation ledger hash.
