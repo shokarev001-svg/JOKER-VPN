@@ -11,6 +11,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+from admin_audit import record_action
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -74,6 +75,8 @@ class Ledger:
                 CREATE TABLE IF NOT EXISTS vpn_credentials (
                     token_hash TEXT PRIMARY KEY REFERENCES members(token_hash),
                     uuid TEXT NOT NULL UNIQUE);
+                CREATE TABLE IF NOT EXISTS revoked_tokens (
+                    token_hash TEXT PRIMARY KEY, revoked_at INTEGER NOT NULL);
             ''')
             # Additive migration: preserve membership dates and redeemed vouchers.
             db.execute('BEGIN IMMEDIATE')
@@ -82,7 +85,7 @@ class Ledger:
 
     @contextmanager
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=10)
+        db = sqlite3.connect(self.path, timeout=10, uri=getattr(self, '_uri', False))
         try:
             with db:
                 yield db
@@ -102,6 +105,49 @@ class Ledger:
                        (self.digest(key), days, int(self.clock()) + valid_days * DAY))
         return key
 
+    def transfer_membership(self, old_owner, new_owner):
+        """Local administrator only; ownership must be independently verified first."""
+        if any(not isinstance(value, str) or not TOKEN.fullmatch(value)
+               for value in (old_owner, new_owner)) or old_owner == new_owner:
+            raise ValueError("invalid transfer")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            now = int(self.clock())
+            row = db.execute("SELECT expires FROM members WHERE token_hash=?", (old_owner,)).fetchone()
+            if row is None or row[0] <= now:
+                return False
+            if db.execute("SELECT 1 FROM members WHERE token_hash=?", (new_owner,)).fetchone():
+                return False
+            if db.execute("SELECT 1 FROM revoked_tokens WHERE token_hash IN (?,?)",
+                          (old_owner,new_owner)).fetchone():
+                return False
+            if not db.execute("SELECT 1 FROM vpn_credentials WHERE token_hash=?", (old_owner,)).fetchone():
+                return False
+            db.execute("INSERT INTO members VALUES (?,?)", (new_owner,row[0]))
+            db.execute("INSERT INTO vpn_credentials VALUES (?,?)", (new_owner,str(uuid.uuid4())))
+            db.execute("UPDATE vouchers SET owner=? WHERE owner=?", (new_owner,old_owner))
+            db.execute("DELETE FROM vpn_credentials WHERE token_hash=?", (old_owner,))
+            db.execute("DELETE FROM members WHERE token_hash=?", (old_owner,))
+            db.execute("INSERT INTO revoked_tokens VALUES (?,?)", (old_owner,now))
+            record_action(db, "MEMBERSHIP_TRANSFERRED", now)
+            return True
+
+    def rotate_profile(self, owner):
+        """Local administrator only. Rotate UUID without changing subscription dates."""
+        if not isinstance(owner, str) or not TOKEN.fullmatch(owner):
+            raise ValueError("invalid owner hash")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT expires FROM members WHERE token_hash=?", (owner,)).fetchone()
+            if row is None or row[0] <= int(self.clock()):
+                return False
+            # Keep the existing owner and redemption history; never disclose the new UUID here.
+            changed = db.execute("UPDATE vpn_credentials SET uuid=? WHERE token_hash=?",
+                                 (str(uuid.uuid4()), owner)).rowcount == 1
+            if changed:
+                record_action(db, "PROFILE_ROTATED", int(self.clock()))
+            return changed
+
     def status(self, token, key=None, include_profile=False):
         if not isinstance(token, str) or not TOKEN.fullmatch(token):
             raise Rejected('invalid_token')
@@ -112,6 +158,8 @@ class Ledger:
             # One transaction prevents concurrent redemption and lost extensions.
             db.execute('BEGIN IMMEDIATE')
             now = int(self.clock())
+            if db.execute("SELECT 1 FROM revoked_tokens WHERE token_hash=?", (owner,)).fetchone():
+                raise Rejected('revoked_token')
             row = db.execute('SELECT expires FROM members WHERE token_hash=?', (owner,)).fetchone()
             expires = row[0] if row else 0
             if key is not None:
@@ -209,10 +257,40 @@ def main():
     issue = sub.add_parser('issue')
     issue.add_argument('--days', type=int, required=True)
     issue.add_argument('--valid-days', type=int, default=90)
+    rotate = sub.add_parser('rotate-profile', help='Local administrator only; owner hash is read from stdin')
+    rotate.add_argument('--confirm', action='store_true', required=True)
+    transfer = sub.add_parser('transfer-membership', help='Local verified administrator only; old and new owner hashes from stdin')
+    transfer.add_argument('--confirm', action='store_true', required=True)
     serve = sub.add_parser('serve')
     serve.add_argument('--port', type=int, default=8088)
     serve.add_argument('--endpoint', default='/etc/joker-activation/vpn-endpoint.json')
     args = parser.parse_args()
+    if args.command in ('rotate-profile', 'transfer-membership'):
+        # Refuse to create an empty ledger or run migrations for an admin operation.
+        import sys
+        owner = sys.stdin.readline(66).strip()
+        transferring = args.command == 'transfer-membership'
+        target = sys.stdin.readline(66).strip() if transferring else None
+        rejected = "MEMBERSHIP_TRANSFER_REJECTED" if transferring else "PROFILE_ROTATION_REJECTED"
+        if not TOKEN.fullmatch(owner) or (transferring and not TOKEN.fullmatch(target)):
+            print(rejected)
+            return 1
+        path = Path(args.database)
+        try:
+            if not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o077:
+                raise ValueError("private existing ledger required")
+            # Avoid constructor migrations; use the existing ledger schema in mode=rw.
+            ledger = Ledger.__new__(Ledger)
+            ledger.path, ledger.clock = path.absolute().as_uri() + "?mode=rw", time.time
+            ledger._uri = True
+            changed = ledger.transfer_membership(owner,target) if transferring else ledger.rotate_profile(owner)
+            if changed:
+                print("MEMBERSHIP_TRANSFERRED_SYNC_REQUIRED" if transferring else "PROFILE_ROTATED_SYNC_REQUIRED")
+                return 0
+        except (OSError, sqlite3.Error, ValueError):
+            pass
+        print(rejected)
+        return 1
     Path(args.database).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     endpoint = None
     if args.command == 'serve' and Path(args.endpoint).exists():
@@ -225,4 +303,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
