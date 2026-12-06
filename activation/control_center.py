@@ -16,6 +16,7 @@ from urllib.parse import parse_qs
 
 from support_inbox import Inbox
 from control_status import render_status
+from support_incidents import render_incidents
 from control_vouchers import issue_beta, BetaLimit, DuplicateRequest
 
 PASSWORD = re.compile(r"[0-9a-f]{48,128}")
@@ -84,6 +85,7 @@ button,a{{display:inline-block;background:#dfbd65;color:#16130c;font:inherit;bor
 <p>Локальная административная панель</p>
 {render_status(ledger_path, health_path)}
 {issue_form}
+{render_incidents(inbox)}
 <section><div class="stat">Новые<strong>{counts.get("new",0)}</strong></div>
 <div class="stat">Решены<strong>{counts.get("resolved",0)}</strong></div></section>
 <a href="/">Обновить</a><p>Последние {len(tickets)} обращений (не более 100).</p>
