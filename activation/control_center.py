@@ -15,6 +15,7 @@ import stat
 from urllib.parse import parse_qs
 
 from support_inbox import Inbox
+from control_status import render_status
 
 PASSWORD = re.compile(r"[0-9a-f]{48,128}")
 TICKET = re.compile(r"[0-9a-f]{24}")
@@ -36,7 +37,7 @@ def load_password(path):
         os.close(fd)
 
 
-def render(inbox, csrf):
+def render(inbox, csrf, ledger_path=None, health_path=None):
     with inbox.connect() as db:
         counts = dict(db.execute("SELECT status, COUNT(*) FROM tickets GROUP BY status"))
     tickets = inbox.recent(100)
@@ -70,14 +71,15 @@ article,.stat{{background:#1d1d1d;border:1px solid #554829;border-radius:12px;pa
 .stat{{flex:1;min-width:120px}}strong{{display:block;font-size:28px}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;font:14px system-ui}}p{{overflow-wrap:anywhere}}
 button,a{{display:inline-block;background:#dfbd65;color:#16130c;font:inherit;border:0;border-radius:8px;padding:12px;text-decoration:none}}
 </style></head><body><main><h1>JOKER CONTROL CENTER</h1>
-<p>Локальная панель поддержки · не показывает состояние VPN</p>
+<p>Локальная административная панель</p>
+{render_status(ledger_path, health_path)}
 <section><div class="stat">Новые<strong>{counts.get("new",0)}</strong></div>
 <div class="stat">Решены<strong>{counts.get("resolved",0)}</strong></div></section>
 <a href="/">Обновить</a><p>Последние {len(tickets)} обращений (не более 100).</p>
 {rows}</main></body></html>"""
 
 
-def handler(inbox, password):
+def handler(inbox, password, ledger_path=None, health_path=None):
     expected = ("admin:" + password).encode("ascii")
     csrf = secrets.token_hex(32)
 
@@ -130,7 +132,7 @@ def handler(inbox, password):
                 self.respond(404, "Not found")
                 return
             try:
-                self.respond(200, render(inbox, csrf))
+                self.respond(200, render(inbox, csrf, ledger_path, health_path))
             except (sqlite3.Error, ValueError, KeyError, TypeError, OverflowError):
                 self.respond(503, "Support data unavailable")
 
@@ -175,11 +177,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", type=Path, default=Path("/var/lib/joker-support/inbox.sqlite3"))
     parser.add_argument("--password-file", type=Path, required=True)
+    parser.add_argument("--ledger", type=Path, help="Optional subscription DB, read-only")
+    parser.add_argument("--health", type=Path, help="Optional SHIELD health snapshot, read-only")
     args = parser.parse_args()
     try:
         password = load_password(args.password_file)
         inbox = Inbox(args.database)
-        with HTTPServer(("127.0.0.1", 8091), handler(inbox, password)) as server:
+        with HTTPServer(("127.0.0.1", 8091), handler(inbox, password, args.ledger, args.health)) as server:
             server.serve_forever()
     except (OSError, sqlite3.Error, ValueError):
         print("CONTROL_CENTER_FAILED")
