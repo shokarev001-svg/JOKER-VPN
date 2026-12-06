@@ -6,6 +6,7 @@ import re
 import secrets
 import sqlite3
 import time
+from admin_audit import record_action
 
 REQUEST = re.compile(r"[0-9a-f]{32}")
 
@@ -42,4 +43,5 @@ def issue_beta(path, request_id, days, clock=time.time):
             db.execute("INSERT INTO vouchers (key_hash, days, redeem_before, owner, redeemed) VALUES (?, ?, ?, NULL, NULL)",
                        (digest, days, now + 7 * 86400))
             db.execute("INSERT INTO beta_issuance VALUES (?, ?, ?)", (request_id, digest, now))
+            record_action(db, "BETA_KEY_ISSUED", now)
     return key
