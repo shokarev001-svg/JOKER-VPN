@@ -1,7 +1,7 @@
 name: JOKER Admin Audit — regression
 on:
   push:
-    branches: [beta/admin-audit]
+    branches: [beta/admin-audit, beta/five-member-invitations]
 permissions:
   contents: read
 jobs:
