@@ -59,6 +59,18 @@ internal fun JokerSupportDialog(state: MainUiState, onDismiss: () -> Unit) {
                         TextButton(enabled = !sending && ticket == null, onClick = { problem = option }) { Text(stringResource(label)) }
                     }
                 }
+                Text(stringResource(R.string.joker_support_advice_title),
+                    style = MaterialTheme.typography.titleSmall)
+                val advice = supportAdvice(problem, !state.selectedGuid.isNullOrEmpty(), state.isRunning, check)
+                Text(stringResource(when (advice) {
+                    SupportAdvice.CHECK_SUBSCRIPTION -> R.string.joker_support_advice_subscription
+                    SupportAdvice.PREPARE_PROFILE -> R.string.joker_support_advice_profile
+                    SupportAdvice.CONNECT -> R.string.joker_support_advice_connect
+                    SupportAdvice.WAIT_FOR_TEST -> R.string.joker_support_advice_wait
+                    SupportAdvice.TEST_CONNECTION -> R.string.joker_support_advice_test
+                    SupportAdvice.COMPARE_NETWORK -> R.string.joker_support_advice_network
+                    SupportAdvice.CONTACT_SUPPORT -> R.string.joker_support_advice_contact
+                }))
                 Text(report, style = MaterialTheme.typography.bodySmall)
                 if (client.configured && ticket == null) {
                     Text(stringResource(R.string.joker_support_direct_notice))

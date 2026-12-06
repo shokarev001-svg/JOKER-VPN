@@ -9,7 +9,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -21,21 +22,30 @@ internal data class SupportPayload(
     val serviceRunning: Boolean,
     val check: SupportCheck,
 ) {
-    fun json(): String = JSONObject()
-        .put("app_version_code", versionCode)
-        .put("android_api", androidApi)
-        .put("problem", problem.name)
-        .put("profile_present", profilePresent)
-        .put("service_running", serviceRunning)
-        .put("local_check", check.name)
-        .toString()
+    fun json(): String = JsonObject().apply {
+        addProperty("app_version_code", versionCode)
+        addProperty("android_api", androidApi)
+        addProperty("problem", problem.name)
+        addProperty("profile_present", profilePresent)
+        addProperty("service_running", serviceRunning)
+        addProperty("local_check", check.name)
+    }.toString()
 }
+
+private fun parseSupportObject(response: String): JsonObject = try {
+    JsonParser.parseString(response).asJsonObject
+} catch (_: RuntimeException) {
+    throw IOException("Invalid support response")
+}
+
+private fun JsonObject.strictString(name: String): String? =
+    get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
 internal fun parseSupportTicket(success: Boolean, response: String): String {
     if (!success) throw IOException("Support request failed")
-    val json = JSONObject(response)
-    val ticket = json.optString("ticket")
-    if (json.optString("status") != "new" || !Regex("[0-9a-f]{24}").matches(ticket)) {
+    val json = parseSupportObject(response)
+    val ticket = json.strictString("ticket")
+    if (json.strictString("status") != "new" || ticket == null || !Regex("[0-9a-f]{24}").matches(ticket)) {
         throw IOException("Invalid support response")
     }
     return ticket
@@ -43,10 +53,10 @@ internal fun parseSupportTicket(success: Boolean, response: String): String {
 
 internal fun parseSupportStatus(success: Boolean, response: String, expectedTicket: String): String {
     if (!success) throw IOException("Support status failed")
-    val json = JSONObject(response)
-    val status = json.optString("status")
+    val json = parseSupportObject(response)
+    val status = json.strictString("status")
     if (!Regex("[0-9a-f]{24}").matches(expectedTicket) ||
-        json.optString("ticket") != expectedTicket || status !in setOf("new", "resolved")) {
+        json.strictString("ticket") != expectedTicket || status == null || status !in setOf("new", "resolved")) {
         throw IOException("Invalid support status")
     }
     return status
@@ -66,7 +76,7 @@ internal class SupportSubmitClient {
         val token = MmkvManager.getOrCreateMembershipToken()
         val request = Request.Builder().url(base + "/v1/support/status")
             .header("Authorization", "Bearer $token")
-            .post(JSONObject().put("ticket", ticket).toString().toRequestBody("application/json".toMediaType())).build()
+            .post(JsonObject().apply { addProperty("ticket", ticket) }.toString().toRequestBody("application/json".toMediaType())).build()
         val (success, response) = MembershipRepository().awaitResponse(http.newCall(request))
         parseSupportStatus(success, response, ticket)
     }

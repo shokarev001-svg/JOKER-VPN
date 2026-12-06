@@ -1,18 +1,18 @@
 package com.v2ray.ang.ui.main
 
-import org.json.JSONObject
+import com.google.gson.JsonParser
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class SupportSubmitTest {
     @Test fun exactServerContract() {
-        val json = JSONObject(SupportPayload(10, 34, SupportProblem.SPEED, true, false,
-            SupportCheck.DISCONNECTED).json())
+        val json = JsonParser.parseString(SupportPayload(10, 34, SupportProblem.SPEED, true, false,
+            SupportCheck.DISCONNECTED).json()).asJsonObject
         assertEquals(setOf("app_version_code", "android_api", "problem", "profile_present",
-            "service_running", "local_check"), json.keys().asSequence().toSet())
-        assertEquals("SPEED", json.getString("problem"))
-        assertTrue(json.getBoolean("profile_present"))
-        assertFalse(json.getBoolean("service_running"))
+            "service_running", "local_check"), json.keySet())
+        assertEquals("SPEED", json.get("problem").asString)
+        assertTrue(json.get("profile_present").asBoolean)
+        assertFalse(json.get("service_running").asBoolean)
     }
 
     @Test fun ticketValidation() {
