@@ -1,0 +1,17 @@
+name: JOKER capacity planning regression
+on:
+  push:
+    branches: [scale/capacity-planner]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s activation -p test_capacity_planner.py -v
+      - run: python3 activation/tracked_secret_gate.py
