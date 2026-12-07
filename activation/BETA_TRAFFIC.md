@@ -1,0 +1,5 @@
+# Beta traffic probe (staging only)
+
+Read-only CLI, run locally by the authorized administrator with existing Docker access. It queries Xray StatsService without reset for the current identity of each active beta invitation, not arbitrary users. No IP, destination, history, UUID or token is printed. Output is a snapshot of current Xray counters, not lifetime usage; restart/rotation/reset may lose counts. Duplicate invitations for one owner share counters and must not be summed. Missing stats are unknown. No online/offline claim is made.
+
+Before enabling on the server: disclose aggregate accounting to testers; verify StatsService and per-user uplink/downlink policy are available on the installed Xray version; confirm counters against test traffic; do not restart or change working Xray configuration automatically. Persistent totals, interval deltas/speed, admin panel integration and actual session status require separate validated work. Never expose Docker/API access to the HTTP panel. No systemd timer or live deployment in this change.
