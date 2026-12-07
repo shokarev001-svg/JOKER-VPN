@@ -54,6 +54,24 @@ class ReleaseIdentityTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify_outputs(GOOD_SIGN, manifest, next_version)
 
+    def test_sdk37_signer_label(self):
+        signing = GOOD_SIGN.replace("Signer #1", "V3.0 Signer:")
+        self.assertEqual(verify_outputs(signing, GOOD_BADGING), 100123)
+        self.assertEqual(verify_outputs(signing + "Number of signers: 1\n", GOOD_BADGING), 100123)
+
+    def test_sdk37_rejects_wrong_or_ambiguous_certificates(self):
+        signing = GOOD_SIGN.replace("Signer #1", "V3.0 Signer:")
+        for invalid in (
+            signing.replace(CERTIFICATE, "0" * 64),
+            signing + "V3.0 Signer: certificate SHA-256 digest: " + CERTIFICATE + "\n",
+            signing + "Signer #2 certificate SHA-256 digest: " + CERTIFICATE + "\n",
+            signing + "Number of signers: 2\n",
+            signing.replace("V3.0 Signer:", "Source Stamp Signer"),
+            signing.replace("v2", "v1"),
+        ):
+            with self.subTest(signing=invalid), self.assertRaises(ValueError):
+                verify_outputs(invalid, GOOD_BADGING)
+
     def test_digest_changes_when_file_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fixture.apk"
