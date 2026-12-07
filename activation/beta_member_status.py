@@ -7,6 +7,7 @@ import time
 from collections import Counter
 
 from control_vouchers import BETA_LIMIT
+from beta_traffic_file import read_snapshot, render_counter
 
 
 def beta_members(path, now=None):
@@ -68,8 +69,10 @@ LABELS = {
 }
 
 
-def render_beta_members(path, now=None):
+def render_beta_members(path, now=None, traffic_path=None):
+    now = int(time.time() if now is None else now)
     rows = beta_members(path, now)
+    traffic = read_snapshot(traffic_path, path, now)
     header = "<h2>Пять участников бета-теста</h2>"
     if rows is None:
         return header + "<p>Нет доступных данных участников.</p>"
@@ -83,5 +86,7 @@ def render_beta_members(path, now=None):
         if seen is not None:
             contact = datetime.datetime.fromtimestamp(seen, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         note += f"<p>Последний запрос подписки (точность 5 мин): {contact}</p>"
+        if row["state"] == "ACTIVE":
+            note += render_counter(traffic, row["slot"])
         cards.append(f'<article><h2>Участник {row["slot"]:03d}</h2><p>{LABELS[row["state"]]}</p>{note}{warning}</article>')
-    return header + "".join(cards) + "<p>Статус подписки не означает, что VPN сейчас подключён. Запрос подписки не доказывает VPN-сессию. Трафик не измеряется этой панелью.</p>"
+    return header + "".join(cards) + "<p>Статус подписки не означает, что VPN сейчас подключён. Запрос подписки не доказывает VPN-сессию. Счётчики Xray могут сбрасываться при перезапуске; это не расход за весь срок. Дублированные подписки не суммировать.</p>"

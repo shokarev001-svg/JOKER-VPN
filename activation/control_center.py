@@ -43,7 +43,7 @@ def load_password(path):
         os.close(fd)
 
 
-def render(inbox, csrf, ledger_path=None, health_path=None, enable_beta=False):
+def render(inbox, csrf, ledger_path=None, health_path=None, enable_beta=False, traffic_path=None):
     with inbox.connect() as db:
         counts = dict(db.execute("SELECT status, COUNT(*) FROM tickets GROUP BY status"))
     tickets = inbox.recent(100)
@@ -105,7 +105,7 @@ button,a{{display:inline-block;background:#dfbd65;color:#16130c;font:inherit;bor
 <p>Локальная административная панель</p>
 {render_status(ledger_path, health_path)}
 {issue_form}
-{render_beta_members(ledger_path) if enable_beta else ''}
+{render_beta_members(ledger_path, traffic_path=traffic_path) if enable_beta else ''}
 {render_incidents(inbox)}
 {render_audit(inbox.path, ledger_path)}
 <section><div class="stat">Новые<strong>{counts.get("new",0)}</strong></div>
@@ -145,7 +145,7 @@ def valid_csrf(expected, received):
     return isinstance(received,str) and bool(re.fullmatch(r"[a-f0-9]{64}",received)) and hmac.compare_digest(expected,received)
 
 
-def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=False, clock=time.monotonic):
+def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=False, clock=time.monotonic, traffic_path=None):
     expected = ("admin:" + password).encode("ascii")
     csrf = secrets.token_hex(32)
     guard = AuthGuard(clock)
@@ -211,7 +211,7 @@ def handler(inbox, password, ledger_path=None, health_path=None, enable_beta=Fal
                 self.respond(404, "Not found")
                 return
             try:
-                self.respond(200, render(inbox, csrf, ledger_path, health_path, enable_beta))
+                self.respond(200, render(inbox, csrf, ledger_path, health_path, enable_beta, traffic_path))
             except (sqlite3.Error, ValueError, KeyError, TypeError, OverflowError):
                 self.respond(503, "Support data unavailable")
 
@@ -285,6 +285,7 @@ def main():
     parser.add_argument("--password-file", type=Path, required=True)
     parser.add_argument("--ledger", type=Path, help="Optional subscription DB, read-only")
     parser.add_argument("--health", type=Path, help="Optional SHIELD health snapshot, read-only")
+    parser.add_argument("--traffic-snapshot", type=Path, help="Optional protected beta traffic snapshot, read-only")
     parser.add_argument("--enable-beta-issuance", action="store_true", help="Opt-in; isolated test ledger only until deployment approved")
     args = parser.parse_args()
     if args.enable_beta_issuance and args.ledger is None:
@@ -292,7 +293,7 @@ def main():
     try:
         password = load_password(args.password_file)
         inbox = Inbox(args.database)
-        with HTTPServer(("127.0.0.1", 8091), handler(inbox, password, args.ledger, args.health, args.enable_beta_issuance)) as server:
+        with HTTPServer(("127.0.0.1", 8091), handler(inbox, password, args.ledger, args.health, args.enable_beta_issuance, traffic_path=args.traffic_snapshot)) as server:
             server.serve_forever()
     except (OSError, sqlite3.Error, ValueError):
         print("CONTROL_CENTER_FAILED")
