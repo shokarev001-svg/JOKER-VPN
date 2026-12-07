@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import json
+import hashlib
 from pathlib import Path
 import sqlite3
 import time
@@ -59,7 +60,11 @@ def parse_counters(raw, email):
     return counters if len(counters) == 2 else None
 
 
-def snapshot(database, xray, clock=time.time):
+def identity_binding(members):
+    return hashlib.sha256(json.dumps(members, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def snapshot(database, xray, clock=time.time, include_binding=False):
     now = int(clock())
     members = identities(database, now)
     rows = []
@@ -82,16 +87,25 @@ def snapshot(database, xray, clock=time.time):
     # Reject a snapshot if membership/identity changed while reading counters.
     if identities(database, int(clock())) != members:
         raise SyncError("Membership changed during snapshot")
-    return {"sampled_at": now, "scope": "current_xray_counters_not_lifetime",
-            "rows": rows}
+    result = {"sampled_at": now, "scope": "current_xray_counters_not_lifetime",
+              "rows": rows}
+    if include_binding:
+        result["binding"] = identity_binding(members)
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", default="/var/lib/joker-activation/ledger.sqlite3")
+    parser.add_argument("--snapshot-file", type=Path, help="Optional protected atomic snapshot for local panel")
     args = parser.parse_args()
     try:
-        print(json.dumps(snapshot(args.database, Xray())))
+        if args.snapshot_file:
+            from beta_traffic_file import publish
+            publish(args.snapshot_file, snapshot(args.database, Xray(), include_binding=True))
+            print('{"state":"PUBLISHED"}')
+        else:
+            print(json.dumps(snapshot(args.database, Xray())))
     except (OSError, sqlite3.Error, ValueError, TypeError, SyncError):
         print('{"state":"UNAVAILABLE"}')
         return 1

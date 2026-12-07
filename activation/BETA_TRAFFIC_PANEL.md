@@ -1,0 +1,5 @@
+# Local beta traffic panel
+
+Optional file handoff: the administrator's separate local collector invokes beta_traffic.py --snapshot-file PATH; the existing authenticated local admin panel accepts --traffic-snapshot PATH. The panel only reads the file and ledger; it does not invoke Docker or Xray. Default remains off. Use a root-owned non-writable-by-group snapshot directory with a dedicated setgid group readable by the panel service, 0640 file, and no other users in that group. Do not run the web panel as root or give it Docker access. Verify service user and directory permissions on staging. No public exposure.
+
+The collector writes atomically; the reader rejects symlinks, oversized/malformed data, unsafe permissions, future/stale snapshots (>180 s), and changes in active slot/profile binding. Missing counters never become zero. The internal binding is not shown in HTML. Counters are volatile, not lifetime totals or current speed. Duplicate invitations must not be summed. No timer or live changes are made here. Before deployment verify actual Xray counter availability, tester notice, installation dependencies, backup/rollback, and administrative isolation. 
