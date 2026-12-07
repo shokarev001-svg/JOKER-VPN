@@ -1,0 +1,21 @@
+name: Beta member contact regression
+on:
+  push:
+    branches: [beta/five-member-contact]
+  pull_request:
+    branches: [beta/five-member-monitor]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m compileall -q activation
+      - run: python3 -m unittest discover -s activation -p test_beta_member_status.py -v
+      - run: python3 -m unittest discover -s activation -p test_server.py -v
+      - run: python3 -m unittest discover -s activation -p test_control_vouchers.py -v
+      - run: python3 -m unittest discover -s activation -p test_control_center.py -v

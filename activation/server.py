@@ -12,6 +12,7 @@ import sqlite3
 import time
 import uuid
 from admin_audit import record_action
+from beta_contact import record_beta_contact
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -77,6 +78,8 @@ class Ledger:
                     uuid TEXT NOT NULL UNIQUE);
                 CREATE TABLE IF NOT EXISTS revoked_tokens (
                     token_hash TEXT PRIMARY KEY, revoked_at INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS beta_contact (
+                    key_hash TEXT PRIMARY KEY, owner TEXT NOT NULL, seen_bucket INTEGER NOT NULL);
             ''')
             # Additive migration: preserve membership dates and redeemed vouchers.
             db.execute('BEGIN IMMEDIATE')
@@ -199,6 +202,8 @@ class Ledger:
                     if identity.version != 4 or str(identity) != credential[0]:
                         raise ProfileUnavailable()
                     result['vpn'] = dict(self.endpoint, schema=1, id=str(identity))
+            if expires > now:
+                record_beta_contact(db, owner, now)
             return result
 
 
