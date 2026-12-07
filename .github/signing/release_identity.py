@@ -30,9 +30,20 @@ def apk_digest(path):
 
 
 def verify_outputs(signing, badging, expected_version=None):
-    signers = re.findall(r"^Signer #([0-9]+) certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$", signing, re.M)
-    if len(signers) != 1 or signers[0][0] != "1" or signers[0][1].lower() != CERTIFICATE:
+    # Build Tools 37 uses "V3.0 Signer:"; older versions use "Signer #1".
+    # Require exactly one certificate digest, with an explicit supported label.
+    lines = [line.strip() for line in signing.splitlines()
+             if "certificate SHA-256 digest:" in line]
+    if len(lines) != 1:
         raise ValueError("unrecognized APK signing certificate")
+    signer = re.fullmatch(
+        r"(?:Signer #1|V3\.0 Signer:) certificate SHA-256 digest: ([0-9a-fA-F]{64})",
+        lines[0])
+    if not signer or signer.group(1).lower() != CERTIFICATE:
+        raise ValueError("unrecognized APK signing certificate")
+    counts = re.findall(r"^Number of signers: ([0-9]+)\s*$", signing, re.M)
+    if counts and counts != ["1"]:
+        raise ValueError("unexpected number of APK signers")
     # Require v2 or newer whole-file signature; v1 alone is not accepted.
     if not re.search(r"^Verified using v[234](?:\.1)? scheme .*: true\s*$", signing, re.M):
         raise ValueError("modern APK signature required")
@@ -87,8 +98,15 @@ def main():
                 json.dump(result, output, indent=2, sort_keys=True)
                 output.write("\n")
         print(json.dumps(result, sort_keys=True))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        print("APK_VERIFICATION_FAILED")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        # Only known, non-sensitive verification reasons may be printed.
+        safe_reasons = {"unrecognized APK signing certificate", "unexpected number of APK signers",
+                        "modern APK signature required", "unrecognized package",
+                        "debuggable APK not accepted", "unexpected official version code",
+                        "APK version does not match expected build", "APK changed during verification",
+                        "invalid APK file size", "invalid source commit"}
+        reason = str(error) if isinstance(error, ValueError) and str(error) in safe_reasons else type(error).__name__
+        print("APK_VERIFICATION_FAILED: " + reason)
         return 1
     return 0
 
