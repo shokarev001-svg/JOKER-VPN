@@ -19,6 +19,7 @@ from urllib.parse import parse_qs
 from support_inbox import Inbox, REPLIES
 from admin_audit import render_audit
 from control_status import render_status
+from beta_member_status import render_beta_members
 from support_incidents import render_incidents
 from control_vouchers import issue_beta, beta_count, BETA_LIMIT, BetaLimit, DuplicateRequest
 
@@ -104,6 +105,7 @@ button,a{{display:inline-block;background:#dfbd65;color:#16130c;font:inherit;bor
 <p>Локальная административная панель</p>
 {render_status(ledger_path, health_path)}
 {issue_form}
+{render_beta_members(ledger_path) if enable_beta else ''}
 {render_incidents(inbox)}
 {render_audit(inbox.path, ledger_path)}
 <section><div class="stat">Новые<strong>{counts.get("new",0)}</strong></div>
