@@ -1,0 +1,17 @@
+[Unit]
+Description=JOKER beta read-only traffic snapshot
+After=docker.service joker-activation.service
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+RuntimeDirectory=joker-beta-monitor
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 /opt/joker-beta-monitor/beta_traffic.py --snapshot-file /run/joker-beta-monitor/traffic.json
+TimeoutStartSec=90
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
