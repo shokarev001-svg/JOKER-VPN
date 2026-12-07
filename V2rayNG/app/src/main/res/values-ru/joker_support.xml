@@ -29,4 +29,5 @@
     <string name="joker_support_admin_reply">Ответ администратора</string>
     <string name="joker_support_reply_investigating">Поддержка разбирается с проблемой. Проверьте заявку позднее.</string>
     <string name="joker_support_reply_retry">Повторите проверку соединения и обратитесь в поддержку, если проблема сохраняется.</string>
+    <string name="joker_support_core_evidence_notice">Отчёт для передачи вручную содержит результат последней проверки ядра и наличие ответа с внешним IP, но не сам IP. Это не доказывает рукопожатие или прохождение всего трафика через VPN. При отправке заявки на сервер состав полей не изменён.</string>
 </resources>

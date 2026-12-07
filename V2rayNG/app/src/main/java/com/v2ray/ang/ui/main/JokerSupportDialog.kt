@@ -38,8 +38,11 @@ internal fun JokerSupportDialog(state: MainUiState, onDismiss: () -> Unit) {
         MainStatus.Testing, is MainStatus.TestProgress -> SupportCheck.TESTING
         is MainStatus.ConnectionTest -> SupportCheck.TEST_FINISHED
     }
+    val result = (state.status as? MainStatus.ConnectionTest)?.result
+    val evidence = supportCoreEvidence(state.isRunning, check, result?.delayMillis,
+        !result?.ipAddress.isNullOrBlank())
     val report = buildSupportReport(BuildConfig.VERSION_CODE, Build.VERSION.SDK_INT,
-        problem, !state.selectedGuid.isNullOrEmpty(), state.isRunning, check)
+        problem, !state.selectedGuid.isNullOrEmpty(), state.isRunning, check, evidence)
     val shareTitle = stringResource(R.string.joker_support_share)
     AlertDialog(
         onDismissRequest = { if (!sending) onDismiss() },
@@ -72,6 +75,7 @@ internal fun JokerSupportDialog(state: MainUiState, onDismiss: () -> Unit) {
                     SupportAdvice.COMPARE_NETWORK -> R.string.joker_support_advice_network
                     SupportAdvice.CONTACT_SUPPORT -> R.string.joker_support_advice_contact
                 }))
+                Text(stringResource(R.string.joker_support_core_evidence_notice))
                 Text(report, style = MaterialTheme.typography.bodySmall)
                 if (client.configured && ticket == null) {
                     Text(stringResource(R.string.joker_support_direct_notice))

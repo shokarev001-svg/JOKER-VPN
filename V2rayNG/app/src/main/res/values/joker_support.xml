@@ -29,4 +29,5 @@
     <string name="joker_support_admin_reply">Administrator reply</string>
     <string name="joker_support_reply_investigating">Support is investigating the problem. Check the ticket later.</string>
     <string name="joker_support_reply_retry">Please run the connection test again and contact support if it still fails.</string>
+    <string name="joker_support_core_evidence_notice">The manually shared report includes the last core test outcome and whether an external IP was returned, but not the IP itself. This does not prove a handshake or that all traffic uses the VPN. Direct ticket submission still uses the original fields.</string>
 </resources>
