@@ -1,0 +1,7 @@
+# Seven-day closed-beta traffic monitoring
+
+The first real beta voucher was issued using the generic CLI. It will not be seen by the collector until the administrator explicitly registers the existing seven-day voucher using beta_enroll.py. The command accepts the key via hidden terminal input, stores only its existing digest, does not create a new voucher or alter subscription dates or VPN identities. Existing unrelated accounts are not enrolled automatically. Five journal slots maximum, not a global user cap.
+
+Install only in an isolated root-owned /opt/joker-beta-monitor directory with beta_enroll.py, beta_traffic.py, beta_traffic_file.py, control_vouchers.py, admin_audit.py and vpn_sync.py from the same reviewed commit. Do not overwrite the running activation service. Verify backups, inform testers of aggregate byte counting, check installed Xray StatsService and per-user counters with real test traffic. Start collector manually before enabling the timer. The service writes a private snapshot under /run/joker-beta-monitor, refreshed about once per minute after the previous run. A root-only snapshot is intentional; web panel access requires a separately reviewed dedicated group setup. Stop and disable only this timer to roll back. No Xray restart or config changes.
+
+Counters are volatile and not lifetime totals. No session status, destinations or content are measured. Missing counters are unknown. No direct server deployment is performed by this PR.
