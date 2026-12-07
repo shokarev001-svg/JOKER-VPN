@@ -1,7 +1,7 @@
 name: JOKER Release Authenticity — regression
 on:
   push:
-    branches: [beta/release-authenticity, beta/playstore-version-check]
+    branches: [beta/release-authenticity, beta/playstore-version-check, beta/fix-release-identity-sdk37]
 permissions:
   contents: read
 jobs:
