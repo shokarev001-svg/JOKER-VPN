@@ -16,6 +16,15 @@ android {
         versionCode = 754
         versionName = "2.3.14"
 
+        val activationUrl = providers.environmentVariable("JOKER_ACTIVATION_URL").orElse("").get()
+        require(activationUrl.isEmpty() || activationUrl.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?")))
+        buildConfigField("String", "JOKER_ACTIVATION_URL", "\"$activationUrl\"")
+
+        val supportEnabled = providers.environmentVariable("JOKER_SUPPORT_ENABLED").orElse("false").get()
+        require(supportEnabled in listOf("true", "false"))
+        require(supportEnabled == "false" || activationUrl.isNotEmpty())
+        buildConfigField("boolean", "JOKER_SUPPORT_ENABLED", supportEnabled)
+
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
             abi {

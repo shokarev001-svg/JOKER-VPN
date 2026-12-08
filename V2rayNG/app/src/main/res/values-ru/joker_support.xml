@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="joker_support_title">Поддержка</string>
+    <string name="joker_support_notice">Проверьте краткий диагностический отчёт перед отправкой. В нём нет ключей VPN и журналов трафика. Ничего не отправляется автоматически. Выберите личный контакт поддержки, предоставленный администратором.</string>
+    <string name="joker_support_connection">Проблема подключения</string>
+    <string name="joker_support_speed">Низкая скорость</string>
+    <string name="joker_support_subscription">Проблема подписки</string>
+    <string name="joker_support_other">Другая проблема</string>
+    <string name="joker_support_share">Отправить отчёт</string>
+    <string name="joker_support_direct_notice">Отправить шесть диагностических полей в JOKER SUPPORT по HTTPS. Токен подписки используется для авторизации. Сервер может связывать обращения одной подписки.</string>
+    <string name="joker_support_direct_send">Отправить в JOKER SUPPORT</string>
+    <string name="joker_support_ticket">Номер заявки: %1$s</string>
+    <string name="joker_support_direct_failed">Подтверждение не получено. Заявка могла быть принята. Не повторяйте отправку многократно; свяжитесь с поддержкой через личный контакт.</string>
+    <string name="joker_support_status_new">Статус: ожидает рассмотрения</string>
+    <string name="joker_support_status_resolved">Статус: решено</string>
+    <string name="joker_support_status_unknown">Статус: не проверен</string>
+    <string name="joker_support_status_refresh">Проверить статус</string>
+    <string name="joker_support_status_failed">Не удалось проверить статус. Новая заявка не отправлена.</string>
+    <string name="joker_support_storage_failed">Не удалось сохранить или удалить номер заявки на устройстве.</string>
+    <string name="joker_support_new_ticket">Создать новое обращение</string>
+    <string name="joker_support_advice_title">Рекомендуемое действие (по локальным данным)</string>
+    <string name="joker_support_advice_subscription">Откройте раздел подписки и проверьте активацию. Не оплачивайте повторно до проверки.</string>
+    <string name="joker_support_advice_profile">Откройте раздел подписки и загрузите личный профиль. Не удаляйте существующие профили.</string>
+    <string name="joker_support_advice_connect">Проверьте доступность интернета без VPN, затем нажмите «Подключиться» и подтвердите разрешение Android.</string>
+    <string name="joker_support_advice_wait">Дождитесь окончания проверки соединения.</string>
+    <string name="joker_support_advice_test">Запустите проверку соединения на главном экране. Работающий сервис не гарантирует доступ в интернет.</string>
+    <string name="joker_support_advice_network">Если это безопасно и доступно, сравните Wi-Fi и мобильный интернет, затем выполните проверку соединения.</string>
+    <string name="joker_support_advice_contact">Передайте краткий диагностический отчёт в поддержку.</string>
+    <string name="joker_support_admin_reply">Ответ администратора</string>
+    <string name="joker_support_reply_investigating">Поддержка разбирается с проблемой. Проверьте заявку позднее.</string>
+    <string name="joker_support_reply_retry">Повторите проверку соединения и обратитесь в поддержку, если проблема сохраняется.</string>
+</resources>

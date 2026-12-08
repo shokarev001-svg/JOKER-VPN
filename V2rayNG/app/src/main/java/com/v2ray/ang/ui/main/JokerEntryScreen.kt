@@ -78,6 +78,10 @@ fun JokerEntryScreen(
     val state by mainViewModel.uiState.collectAsStateWithLifecycle()
     val hasProfile = !state.selectedGuid.isNullOrEmpty()
     val running = state.isRunning
+    var showSupport by remember { mutableStateOf(false) }
+    if (showSupport) {
+        JokerSupportDialog(state, onDismiss = { showSupport = false })
+    }
     val accent by animateColorAsState(
         if (running) JokerMint else JokerLilac, animationSpec = tween(450), label = "connectionAccent"
     )
@@ -136,6 +140,11 @@ fun JokerEntryScreen(
                 }
             }
             JokerPortrait(running = running, accent = accent)
+            OutlinedButton(onClick = { onAction(MainAction.OpenMembership) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = JokerGold)) {
+                Text(stringResource(R.string.joker_membership_title))
+            }
             Button(
                 onClick = { onAction(MainAction.ToggleService) },
                 enabled = hasProfile || running,
@@ -172,6 +181,11 @@ fun JokerEntryScreen(
                         Text(stringResource(R.string.connection_test_pending), textAlign = TextAlign.Center)
                     }
                 }
+            }
+            OutlinedButton(onClick = { showSupport = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = JokerGold)) {
+                Text(stringResource(R.string.joker_support_title))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = { advanced = true },

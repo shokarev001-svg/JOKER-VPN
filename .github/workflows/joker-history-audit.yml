@@ -1,0 +1,18 @@
+name: JOKER History Security Audit
+on:
+  push:
+    branches: [beta/security-history]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -m unittest discover -s activation -v
+      - run: python3 activation/history_secret_audit.py
