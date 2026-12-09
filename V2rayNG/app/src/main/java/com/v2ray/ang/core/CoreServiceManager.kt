@@ -25,6 +25,8 @@ import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
+import com.v2ray.ang.service.CoreVpnService
 import com.v2ray.ang.service.DialerNativeService
 import com.v2ray.ang.service.DialerWebviewService
 import com.v2ray.ang.service.NetworkMonitor
@@ -262,15 +264,18 @@ object CoreServiceManager {
 
             isReloading = true
             connectionTestScope.coroutineContext.cancelChildren()
+            observeShield(service, ShieldLifecycleObserver.Event.RELOAD_STARTED)
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
 
             coreController.stopLoop()
             launchCore(service, tunFd, isReload = true)
 
+            observeShield(service, ShieldLifecycleObserver.Event.RELOAD_SUCCEEDED)
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
             true
         } catch (e: Exception) {
             val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
+            observeShield(service, ShieldLifecycleObserver.Event.RELOAD_FAILED)
             LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to reload core: $message", e)
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
             false
@@ -353,7 +358,8 @@ object CoreServiceManager {
                 ipAddress = endpoint?.ipAddress,
             )
             withContext(Dispatchers.Main.immediate) {
-                if (isRunning()) {
+                if (isRunning() && !isReloading) {
+                    observeShield(service, if (time >= 0) ShieldLifecycleObserver.Event.CORE_PROBE_OK else ShieldLifecycleObserver.Event.CORE_PROBE_FAILED)
                     MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_RESULT, result, requestId)
                 } else {
                     MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_CANCEL, "", requestId)
@@ -370,6 +376,12 @@ object CoreServiceManager {
      * Gets the current service instance.
      * @return The current service instance, or null if not available.
      */
+    private fun observeShield(service: Service, event: ShieldLifecycleObserver.Event) {
+        if (service !is CoreVpnService) return
+        // Core measurement does not establish OS routing or DNS safety.
+        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.diagnostic(event, ShieldLifecycleObserver.Lockdown.UNKNOWN))
+    }
+
     private fun getService(): Service? {
         return serviceControl?.get()?.getService()
     }
