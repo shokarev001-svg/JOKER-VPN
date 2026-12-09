@@ -138,7 +138,7 @@ object CoreServiceManager {
             val isWireguard = config.configType.name == "WIREGUARD"
             val readiness = TransportReadiness.assess(
                 config.configType.name, config.security, config.insecure,
-                !config.server.isNullOrBlank() && config.serverPort?.toIntOrNull() in 1..65535,
+                !config.server.isNullOrBlank() && (config.serverPort?.toIntOrNull() ?: 0) in 1..65535,
                 if (isWireguard) !config.secretKey.isNullOrBlank() else !config.password.isNullOrBlank(),
                 !config.publicKey.isNullOrBlank()
             )
