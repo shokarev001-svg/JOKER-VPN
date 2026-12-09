@@ -26,6 +26,7 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
+import com.v2ray.ang.joker.shield.TransportReadiness
 import com.v2ray.ang.service.CoreVpnService
 import com.v2ray.ang.service.DialerNativeService
 import com.v2ray.ang.service.DialerWebviewService
@@ -133,6 +134,16 @@ object CoreServiceManager {
         val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
 
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
+        if (service is CoreVpnService) {
+            val isWireguard = config.configType.name == "WIREGUARD"
+            val readiness = TransportReadiness.assess(
+                config.configType.name, config.security, config.insecure,
+                !config.server.isNullOrBlank() && config.serverPort?.toIntOrNull() in 1..65535,
+                if (isWireguard) !config.secretKey.isNullOrBlank() else !config.password.isNullOrBlank(),
+                !config.publicKey.isNullOrBlank()
+            )
+            LogUtil.i(AppConfig.TAG, "GLOBAL_SHIELD transport=${readiness.family.name} security=${readiness.security.name} readiness=${readiness.state.name}")
+        }
         val result = CoreConfigManager.getV2rayConfig(service, guid)
         // Never log raw core configuration: it contains VPN credentials and routing details.
         if (!result.status) {
