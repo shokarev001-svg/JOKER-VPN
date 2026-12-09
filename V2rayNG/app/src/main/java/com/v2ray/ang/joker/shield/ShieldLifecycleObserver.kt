@@ -1,0 +1,13 @@
+package com.v2ray.ang.joker.shield
+
+/**
+ * Observe-only bridge for the legacy VPN lifecycle. Core startup is not
+ * authenticated tunnel evidence. Never enables lockdown or changes routing.
+ */
+object ShieldLifecycleObserver {
+    enum class Event { CORE_STARTED, START_FAILED, STOPPED, REVOKED, DESTROYED }
+    enum class Lockdown { ENABLED, DISABLED, UNKNOWN }
+
+    fun diagnostic(event: Event, lockdown: Lockdown): String =
+        "GLOBAL_SHIELD observe_only event=${event.name} lockdown=${lockdown.name} tunnel=UNVERIFIED"
+}
