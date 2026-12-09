@@ -1,0 +1,40 @@
+package com.v2ray.ang.joker.shield
+
+/**
+ * Evaluates privacy evidence, not packet routing. All evidence must come from
+ * the current VPN session and network generation. Android OS lockdown must
+ * be enabled independently; this object cannot enforce a kill switch.
+ */
+object TrafficSafetyPolicy {
+    enum class State { STOPPED, NEED_LOCKDOWN, BLOCKED_PENDING, BLOCKED_UNSAFE, VERIFIED }
+    enum class Evidence { UNKNOWN, PASS, FAIL }
+    data class Input(
+        val userWantsVpn: Boolean,
+        val osLockdownConfirmed: Boolean,
+        val configurationValid: Boolean,
+        val sessionGeneration: Long,
+        val evidenceGeneration: Long,
+        val networkAvailable: Boolean,
+        val tunnel: Evidence,
+        val dns: Evidence,
+        val ipv4: Evidence,
+        val ipv6: Evidence,
+        val observedAtMs: Long,
+        val nowMs: Long
+    )
+    data class Decision(val state: State, val mayReportProtected: Boolean = false)
+
+    fun evaluate(input: Input): Decision {
+        if (!input.userWantsVpn) return Decision(State.STOPPED)
+        if (!input.osLockdownConfirmed) return Decision(State.NEED_LOCKDOWN)
+        if (!input.configurationValid) return Decision(State.BLOCKED_UNSAFE)
+        if (!input.networkAvailable) return Decision(State.BLOCKED_PENDING)
+        if (input.sessionGeneration < 0 || input.evidenceGeneration != input.sessionGeneration ||
+            input.observedAtMs < 0 || input.nowMs < input.observedAtMs ||
+            input.nowMs - input.observedAtMs > 30_000L) return Decision(State.BLOCKED_PENDING)
+        val evidence = listOf(input.tunnel, input.dns, input.ipv4, input.ipv6)
+        if (Evidence.FAIL in evidence) return Decision(State.BLOCKED_UNSAFE)
+        if (evidence.any { it != Evidence.PASS }) return Decision(State.BLOCKED_PENDING)
+        return Decision(State.VERIFIED, true)
+    }
+}
