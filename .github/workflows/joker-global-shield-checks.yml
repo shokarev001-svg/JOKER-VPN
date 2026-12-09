@@ -1,0 +1,45 @@
+name: JOKER Global Shield checks
+on:
+  push:
+    branches:
+      - feature/joker-global-resilience-v1
+    paths:
+      - 'tools/joker_global_shield_probe.py'
+      - '.github/workflows/joker-global-shield-checks.yml'
+  pull_request:
+    paths:
+      - 'tools/joker_global_shield_probe.py'
+      - '.github/workflows/joker-global-shield-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile and run isolated unit tests
+        run: |
+          python3 -m py_compile tools/joker_global_shield_probe.py
+          python3 tools/joker_global_shield_probe.py --self-test
+      - name: Reject malformed inputs
+        shell: bash
+        run: |
+          set -eu
+          for arg in 'bad' 'node=localhost:0' 'node=localhost:65536'; do
+            if python3 tools/joker_global_shield_probe.py --node "$arg"; then
+              echo "Invalid input accepted"
+              exit 1
+            fi
+          done
+          if python3 tools/joker_global_shield_probe.py --node one=localhost:443 --node one=localhost:443; then
+            echo "Duplicate node ID accepted"
+            exit 1
+          fi
+          if python3 tools/joker_global_shield_probe.py --node one=localhost:443 --timeout nan; then
+            echo "Invalid timeout accepted"
+            exit 1
+          fi
