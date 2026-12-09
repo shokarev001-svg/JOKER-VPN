@@ -68,3 +68,10 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/NodeSelectionPolicy.kt tools/shield/NodeSelectionPolicyCheck.kt -include-runtime -d "$out/nodes.jar"
           java -jar "$out/nodes.jar"
+      - name: Verify traffic privacy evidence policy
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/TrafficSafetyPolicy.kt tools/shield/TrafficSafetyPolicyCheck.kt -include-runtime -d "$out/privacy.jar"
+          java -jar "$out/privacy.jar"
