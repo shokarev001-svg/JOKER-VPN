@@ -7,12 +7,14 @@ on:
       - 'tools/joker_global_shield_probe.py'
       - 'tools/shield/**'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt'
       - '.github/workflows/joker-global-shield-checks.yml'
   pull_request:
     paths:
       - 'tools/joker_global_shield_probe.py'
       - 'tools/shield/**'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt'
       - '.github/workflows/joker-global-shield-checks.yml'
   workflow_dispatch:
 permissions:
@@ -89,3 +91,10 @@ jobs:
           src=V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield
           kotlinc "$src/RecoveryPolicy.kt" "$src/NodeSelectionPolicy.kt" "$src/TrafficSafetyPolicy.kt" "$src/ShieldCoordinator.kt" tools/shield/ShieldCoordinatorCheck.kt -include-runtime -d "$out/coordinator.jar"
           java -jar "$out/coordinator.jar"
+      - name: Verify observe-only VPN diagnostics
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ShieldLifecycleObserver.kt tools/shield/ShieldLifecycleObserverCheck.kt -include-runtime -d "$out/lifecycle.jar"
+          java -jar "$out/lifecycle.jar"
