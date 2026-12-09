@@ -1,0 +1,40 @@
+package com.v2ray.ang.joker.shield
+
+fun main() {
+    val pass = TrafficSafetyPolicy.Evidence.PASS
+    val safe = TrafficSafetyPolicy.Input(true, true, true, 1, 1, true,
+        pass, pass, pass, pass, 1000, 1000)
+    val good = NodeSelectionPolicy.Node("a", 0, NodeSelectionPolicy.Health.TUNNEL_VERIFIED, 1000)
+    val candidate = NodeSelectionPolicy.Node("b", 1, NodeSelectionPolicy.Health.TCP_ONLY, 1000)
+    val base = ShieldCoordinator.Input(safe, listOf(good, candidate), "a", 0)
+    var checks = 0
+    fun verify(i: ShieldCoordinator.Input, action: ShieldCoordinator.Action) {
+        check(ShieldCoordinator.decide(i).action == action)
+        checks++
+    }
+    verify(base, ShieldCoordinator.Action.PROTECTED)
+    verify(base.copy(safety = safe.copy(userWantsVpn = false)), ShieldCoordinator.Action.STOPPED)
+    verify(base.copy(safety = safe.copy(osLockdownConfirmed = false)), ShieldCoordinator.Action.REQUIRE_LOCKDOWN)
+    verify(base.copy(safety = safe.copy(configurationValid = false)), ShieldCoordinator.Action.HOLD_UNSAFE)
+    verify(base.copy(safety = safe.copy(dns = TrafficSafetyPolicy.Evidence.FAIL)), ShieldCoordinator.Action.HOLD_UNSAFE)
+    verify(base.copy(safety = safe.copy(networkAvailable = false)), ShieldCoordinator.Action.WAIT_NETWORK)
+    verify(base.copy(safety = safe.copy(sessionGeneration = 2)), ShieldCoordinator.Action.RECHECK)
+    verify(base.copy(safety = safe.copy(ipv6 = TrafficSafetyPolicy.Evidence.UNKNOWN)), ShieldCoordinator.Action.RECHECK)
+    verify(base.copy(nodes = emptyList()), ShieldCoordinator.Action.WAIT_NODE)
+    verify(base.copy(nodes = listOf(good.copy(health = NodeSelectionPolicy.Health.AUTH_REJECTED), candidate)), ShieldCoordinator.Action.HOLD_UNSAFE)
+    for (n in 0..5) {
+        val i = base.copy(nodes = listOf(candidate), failures = n, jitterMs = 100)
+        val d = ShieldCoordinator.decide(i)
+        if (n == 5) check(d.action == ShieldCoordinator.Action.RETRIES_EXHAUSTED)
+        else {
+            check(d.action == ShieldCoordinator.Action.VERIFY_CANDIDATE)
+            check(d.nodeId == "b")
+            check(d.delayMs == (1000L shl n) + 100)
+            check(d.failures == n + 1)
+        }
+        checks++
+    }
+    check(ShieldCoordinator.decide(base.copy(failures = 5)).failures == 0)
+    checks++
+    println("ShieldCoordinator: $checks scenarios passed")
+}
