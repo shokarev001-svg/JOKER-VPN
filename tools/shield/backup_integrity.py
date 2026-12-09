@@ -16,23 +16,25 @@ def verify_encrypted_artifact(path, expected_sha256, max_bytes=1024**3):
     if type(max_bytes) is not int or not 1 <= max_bytes <= 16 * 1024**3:
         raise ValueError("invalid size limit")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    with os.fdopen(fd, "rb") as stream:
-        before = os.fstat(stream.fileno())
+    try:
+        before = os.fstat(fd)
         if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= max_bytes:
             raise ValueError("invalid artifact type or size")
         digest = hashlib.sha256()
         total = 0
         while True:
-            chunk = stream.read(1024 * 1024)
+            chunk = os.read(fd, 1024 * 1024)
             if not chunk:
                 break
             total += len(chunk)
             if total > max_bytes:
                 raise ValueError("artifact exceeds size limit")
             digest.update(chunk)
-        after = os.fstat(stream.fileno())
+        after = os.fstat(fd)
         if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
             after.st_size, after.st_mtime_ns, after.st_ctime_ns
         ) or total != before.st_size:
             raise ValueError("artifact changed during verification")
         return hmac.compare_digest(digest.hexdigest(), expected_sha256.lower())
+    finally:
+        os.close(fd)
