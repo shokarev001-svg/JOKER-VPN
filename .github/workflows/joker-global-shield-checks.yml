@@ -81,3 +81,11 @@ jobs:
       - name: Test backup integrity gate
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_backup_integrity.py' -v
+      - name: Verify coordinated shield decisions
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          src=V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield
+          kotlinc "$src/RecoveryPolicy.kt" "$src/NodeSelectionPolicy.kt" "$src/TrafficSafetyPolicy.kt" "$src/ShieldCoordinator.kt" tools/shield/ShieldCoordinatorCheck.kt -include-runtime -d "$out/coordinator.jar"
+          java -jar "$out/coordinator.jar"
