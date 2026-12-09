@@ -75,3 +75,6 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/TrafficSafetyPolicy.kt tools/shield/TrafficSafetyPolicyCheck.kt -include-runtime -d "$out/privacy.jar"
           java -jar "$out/privacy.jar"
+      - name: Test API admission guard
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_api_admission_guard.py' -v
