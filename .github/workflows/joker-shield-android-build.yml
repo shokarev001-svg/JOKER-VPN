@@ -11,9 +11,22 @@ permissions:
   contents: read
 jobs:
   debug-build:
+    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+    - name: Require dedicated test signing secrets
+      shell: bash
+      env:
+        SHIELD_KEYSTORE: ${{ secrets.JOKER_SHIELD_TEST_KEYSTORE_B64 }}
+        SHIELD_PASSWORD: ${{ secrets.JOKER_SHIELD_TEST_KEYSTORE_PASSWORD }}
+      run: |
+        set -eu
+        if [ -z "$SHIELD_KEYSTORE" ] || [ -z "$SHIELD_PASSWORD" ]; then
+          echo "::error::Configure dedicated JOKER Shield test signing secrets. Do not reuse production signing keys."
+          exit 1
+        fi
+
     - name: Checkout code
       uses: actions/checkout@v7
       with:
@@ -97,24 +110,52 @@ jobs:
         s = p.read_text()
         marker = "    buildTypes {"
         assert s.count(marker) == 1
-        s = s.replace(marker, marker + '\n        debug { applicationIdSuffix = ".shieldtest" }', 1)
+        s = s.replace(marker, marker + '\n        debug { applicationIdSuffix = ".shieldtest.stable"; versionNameSuffix = "-shield-test" }', 1)
         p.write_text(s)
+        labels = Path("app/src/main/res/values/strings.xml")
+        old = '<string name="app_name" translatable="false">JOKER VPN</string>'
+        text = labels.read_text()
+        assert text.count(old) == 1
+        labels.write_text(text.replace(old, '<string name="app_name" translatable="false">JOKER SHIELD TEST</string>', 1))
         PY
         printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
         chmod 755 gradlew
         ./gradlew --no-daemon :app:assemblePlaystoreDebug -PABI_FILTERS=arm64-v8a
+    - name: Sign isolated APK with permanent test key
+      shell: bash
+      env:
+        SHIELD_KEYSTORE: ${{ secrets.JOKER_SHIELD_TEST_KEYSTORE_B64 }}
+        SHIELD_PASSWORD: ${{ secrets.JOKER_SHIELD_TEST_KEYSTORE_PASSWORD }}
+      run: |
+        set -eu
+        umask 077
+        keydir="$(mktemp -d)"
+        trap 'rm -rf "$keydir"' EXIT
+        printf '%s' "$SHIELD_KEYSTORE" | base64 --decode > "$keydir/shield.p12"
+        unset SHIELD_KEYSTORE
+        mapfile -t apks < <(find V2rayNG/app/build/outputs/apk/playstore/debug -type f -name '*.apk')
+        test "${#apks[@]}" -eq 1
+        mkdir -p shield-test-output
+        "${ANDROID_HOME}/build-tools/37.0.0/apksigner" sign \
+          --ks "$keydir/shield.p12" --ks-type PKCS12 \
+          --ks-key-alias joker-shield-test \
+          --ks-pass env:SHIELD_PASSWORD --key-pass env:SHIELD_PASSWORD \
+          --out shield-test-output/JOKER-SHIELD-TEST-arm64.apk "${apks[0]}"
     - name: Check APK package and digest
       shell: bash
       run: |
         set -eu
-        mapfile -t apks < <(find V2rayNG/app/build/outputs/apk/playstore/debug -type f -name '*.apk')
-        test "${#apks[@]}" -eq 1
-        "${ANDROID_HOME}/build-tools/37.0.0/aapt" dump badging "${apks[0]}" | grep -F "package: name='com.joker.vpn.shieldtest'"
-        sha256sum "${apks[0]}"
+        apk=shield-test-output/JOKER-SHIELD-TEST-arm64.apk
+        "${ANDROID_HOME}/build-tools/37.0.0/aapt" dump badging "$apk" > shield-test-output/badging.txt
+        grep -F "package: name='com.joker.vpn.shieldtest.stable'" shield-test-output/badging.txt
+        grep -F "application-label:'JOKER SHIELD TEST'" shield-test-output/badging.txt
+        "${ANDROID_HOME}/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk" > shield-test-output/signing-certificate.txt
+        cat shield-test-output/signing-certificate.txt
+        (cd shield-test-output && sha256sum JOKER-SHIELD-TEST-arm64.apk > SHA256SUMS)
     - name: Store isolated test artifact
       uses: actions/upload-artifact@v7
       with:
         name: joker-shield-test-arm64
-        path: V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
+        path: shield-test-output/
         if-no-files-found: error
         retention-days: 7
