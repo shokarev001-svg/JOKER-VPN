@@ -78,3 +78,6 @@ jobs:
       - name: Test API admission guard
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_api_admission_guard.py' -v
+      - name: Test backup integrity gate
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_backup_integrity.py' -v
