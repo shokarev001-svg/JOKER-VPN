@@ -5,10 +5,14 @@ on:
       - feature/joker-global-resilience-v1
     paths:
       - 'tools/joker_global_shield_probe.py'
+      - 'tools/shield/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
       - '.github/workflows/joker-global-shield-checks.yml'
   pull_request:
     paths:
       - 'tools/joker_global_shield_probe.py'
+      - 'tools/shield/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
       - '.github/workflows/joker-global-shield-checks.yml'
   workflow_dispatch:
 permissions:
@@ -43,3 +47,17 @@ jobs:
             echo "Invalid timeout accepted"
             exit 1
           fi
+      - name: Verify signed configuration policy
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          javac --release 8 -d "$out" V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/SignedConfigVerifier.java tools/shield/SignedConfigVerifierCheck.java
+          java -cp "$out" com.v2ray.ang.joker.shield.SignedConfigVerifierCheck
+      - name: Verify connection recovery policy
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/RecoveryPolicy.kt tools/shield/RecoveryPolicyCheck.kt -include-runtime -d "$out/recovery.jar"
+          java -jar "$out/recovery.jar"
