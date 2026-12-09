@@ -8,6 +8,9 @@ on:
       - 'tools/shield/**'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/NetworkMonitor.kt'
+      - 'V2rayNG/app/src/main/AndroidManifest.xml'
       - '.github/workflows/joker-global-shield-checks.yml'
   pull_request:
     paths:
@@ -15,6 +18,9 @@ on:
       - 'tools/shield/**'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/NetworkMonitor.kt'
+      - 'V2rayNG/app/src/main/AndroidManifest.xml'
       - '.github/workflows/joker-global-shield-checks.yml'
   workflow_dispatch:
 permissions:
