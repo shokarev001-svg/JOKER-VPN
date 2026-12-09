@@ -61,3 +61,10 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/RecoveryPolicy.kt tools/shield/RecoveryPolicyCheck.kt -include-runtime -d "$out/recovery.jar"
           java -jar "$out/recovery.jar"
+      - name: Verify authorized node selection policy
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/NodeSelectionPolicy.kt tools/shield/NodeSelectionPolicyCheck.kt -include-runtime -d "$out/nodes.jar"
+          java -jar "$out/nodes.jar"
