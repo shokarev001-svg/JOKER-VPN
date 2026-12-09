@@ -5,7 +5,7 @@ package com.v2ray.ang.joker.shield
  * authenticated tunnel evidence. Never enables lockdown or changes routing.
  */
 object ShieldLifecycleObserver {
-    enum class Event { CORE_STARTED, START_FAILED, STOPPED, REVOKED, DESTROYED }
+    enum class Event { CORE_STARTED, START_FAILED, STOPPED, REVOKED, DESTROYED, RELOAD_STARTED, RELOAD_SUCCEEDED, RELOAD_FAILED, CORE_PROBE_OK, CORE_PROBE_FAILED }
     enum class Lockdown { ENABLED, DISABLED, UNKNOWN }
 
     fun diagnostic(event: Event, lockdown: Lockdown): String =
