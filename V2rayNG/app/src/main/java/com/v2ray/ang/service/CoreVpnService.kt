@@ -21,6 +21,7 @@ import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
 import com.v2ray.ang.root.RootLanSharing
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
@@ -43,6 +44,7 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     override fun onRevoke() {
+        observeShield(ShieldLifecycleObserver.Event.REVOKED)
         LogUtil.w(AppConfig.TAG, "StartCore-VPN: Permission revoked")
         stopAllService()
     }
@@ -54,6 +56,7 @@ class CoreVpnService : VpnService(), ServiceControl {
 
     override fun onDestroy() {
         super.onDestroy()
+        observeShield(ShieldLifecycleObserver.Event.DESTROYED)
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service destroyed")
 
         // Ensure VPN interface is properly closed when the service is destroyed without
@@ -88,6 +91,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service command received, systemVpnStart=$isSystemVpnStart")
         if (!setupVpnService()) {
+            observeShield(ShieldLifecycleObserver.Event.START_FAILED)
             unlockStart()
             // Stop service if setup fails to avoid infinite restart loops (START_STICKY)
             stopSelf()
@@ -103,20 +107,25 @@ class CoreVpnService : VpnService(), ServiceControl {
 
     override fun startService() {
         if (!::mInterface.isInitialized) {
+            observeShield(ShieldLifecycleObserver.Event.START_FAILED)
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Interface not initialized")
             return
         }
         if (!CoreServiceManager.startCoreLoop(mInterface)) {
+            observeShield(ShieldLifecycleObserver.Event.START_FAILED)
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to start core loop")
             stopAllService()
             return
         }
+
+        observeShield(ShieldLifecycleObserver.Event.CORE_STARTED)
 
         // Start LAN sharing if enabled in settings
         RootLanSharing.startClientSharing(this)
     }
 
     override fun stopService() {
+        observeShield(ShieldLifecycleObserver.Event.STOPPED)
         stopAllService(true)
     }
 
@@ -358,6 +367,17 @@ class CoreVpnService : VpnService(), ServiceControl {
                 LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to close interface", e)
             }
         }
+    }
+
+    private fun observeShield(event: ShieldLifecycleObserver.Event) {
+        // This diagnostic is not tunnel verification and must not affect startup.
+        val lockdown = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                if (isLockdownEnabled) ShieldLifecycleObserver.Lockdown.ENABLED
+                else ShieldLifecycleObserver.Lockdown.DISABLED
+            }.getOrDefault(ShieldLifecycleObserver.Lockdown.UNKNOWN)
+        } else ShieldLifecycleObserver.Lockdown.UNKNOWN
+        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.diagnostic(event, lockdown))
     }
 
     fun tryLockStart(): Boolean {
