@@ -104,3 +104,10 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ShieldLifecycleObserver.kt tools/shield/ShieldLifecycleObserverCheck.kt -include-runtime -d "$out/lifecycle.jar"
           java -jar "$out/lifecycle.jar"
+      - name: Verify native transport readiness diagnostics
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/TransportReadiness.kt tools/shield/TransportReadinessCheck.kt -include-runtime -d "$out/transports.jar"
+          java -jar "$out/transports.jar"
