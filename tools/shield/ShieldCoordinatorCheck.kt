@@ -36,5 +36,24 @@ fun main() {
     }
     check(ShieldCoordinator.decide(base.copy(failures = 5)).failures == 0)
     checks++
+    // A verified node must not turn stale or incomplete traffic evidence
+    // into a protected status, including after a network/session change.
+    verify(base.copy(safety = safe.copy(nowMs = 31001), nodes = listOf(good.copy(observedAtMs = 31001))), ShieldCoordinator.Action.RECHECK)
+    for (t in TrafficSafetyPolicy.Evidence.entries)
+        for (d in TrafficSafetyPolicy.Evidence.entries)
+            for (v4 in TrafficSafetyPolicy.Evidence.entries)
+                for (v6 in TrafficSafetyPolicy.Evidence.entries) {
+                    val evidence = listOf(t, d, v4, v6)
+                    val expected = when {
+                        TrafficSafetyPolicy.Evidence.FAIL in evidence -> ShieldCoordinator.Action.HOLD_UNSAFE
+                        evidence.all { it == pass } -> ShieldCoordinator.Action.PROTECTED
+                        else -> ShieldCoordinator.Action.RECHECK
+                    }
+                    verify(base.copy(safety = safe.copy(tunnel = t, dns = d, ipv4 = v4, ipv6 = v6)), expected)
+                }
+    // An explicit stop wins even with a healthy node and recent evidence.
+    for (n in 0..5) {
+        verify(base.copy(failures = n, safety = safe.copy(userWantsVpn = false)), ShieldCoordinator.Action.STOPPED)
+    }
     println("ShieldCoordinator: $checks scenarios passed")
 }
