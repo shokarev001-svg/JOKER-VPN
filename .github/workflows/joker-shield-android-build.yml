@@ -150,6 +150,19 @@ jobs:
         grep -F "package: name='com.joker.vpn.shieldtest.stable'" shield-test-output/badging.txt
         grep -F "application-label:'JOKER SHIELD TEST'" shield-test-output/badging.txt
         "${ANDROID_HOME}/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk" > shield-test-output/signing-certificate.txt
+        # Pin the certificate from the successful dedicated test build 48399575820.
+        # A change in the signing key must be reviewed, never silently accepted.
+        python3 - <<'PY'
+        import re
+        from pathlib import Path
+        report = Path("shield-test-output/signing-certificate.txt").read_text()
+        expected = "d6d80b8075d9918ee072ed0345891d21cb2bdabdea00793491a1ebe3b85cdc68"
+        counts = re.findall(r"^\s*Number of signers:\s*(\d+)\s*$", report, re.MULTILINE)
+        digests = re.findall(r"^.*?certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\s*$", report, re.MULTILINE)
+        if counts != ["1"] or not digests or any(d.lower() != expected for d in digests):
+            raise SystemExit("Unexpected Shield test signing certificate")
+        print("Dedicated Shield test signing certificate matches pinned digest")
+        PY
         cat shield-test-output/signing-certificate.txt
         (cd shield-test-output && sha256sum JOKER-SHIELD-TEST-arm64.apk > SHA256SUMS)
     - name: Store isolated test artifact
