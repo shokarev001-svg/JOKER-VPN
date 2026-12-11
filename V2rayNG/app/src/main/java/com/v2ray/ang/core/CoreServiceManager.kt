@@ -370,7 +370,7 @@ object CoreServiceManager {
                 time = coreController.measureDelay(SettingsManager.getDelayTestUrl())
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to measure delay")
-                errorStr = e.message?.substringAfter("\":").orEmpty()
+                errorStr = "Connection check failed"
             }
             if (time == -1L) {
                 ensureActive()
@@ -378,7 +378,7 @@ object CoreServiceManager {
                     time = coreController.measureDelay(SettingsManager.getDelayTestUrl(true))
                 } catch (e: Exception) {
                     LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to measure delay")
-                    errorStr = e.message?.substringAfter("\":").orEmpty()
+                    errorStr = "Connection check failed"
                 }
             }
 
