@@ -25,6 +25,7 @@ import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.joker.shield.ProbeEpoch
 import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
 import com.v2ray.ang.joker.shield.TransportReadiness
 import com.v2ray.ang.service.CoreVpnService
@@ -55,6 +56,7 @@ object CoreServiceManager {
     private var processFinder: XrayProcessFinder? = null
     private var browserDialer: IDialerService? = null
     private var networkMonitor: NetworkMonitor? = null
+    private val probeEpoch = ProbeEpoch()
     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
@@ -203,6 +205,7 @@ object CoreServiceManager {
      * @return True if the core was stopped successfully, false otherwise.
      */
     fun stopCoreLoop(): Boolean {
+        probeEpoch.invalidate()
         connectionTestScope.coroutineContext.cancelChildren()
         val service = getService() ?: return false
 
@@ -253,6 +256,10 @@ object CoreServiceManager {
             connectivity = connectivity,
             onUnderlyingNetworksChanged = { networks -> serviceControl?.get()?.setUnderlyingNetworks(networks) },
             onHandover = { reloadCore() },
+            onTopologyChanged = { available ->
+                probeEpoch.invalidate()
+                observeShield(service, if (available) ShieldLifecycleObserver.Event.NETWORK_CHANGED else ShieldLifecycleObserver.Event.NETWORK_LOST)
+            },
         ).also { it.register() }
     }
 
@@ -274,6 +281,7 @@ object CoreServiceManager {
             val tunFd = currentVpnInterface
 
             isReloading = true
+            probeEpoch.invalidate()
             connectionTestScope.coroutineContext.cancelChildren()
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_STARTED)
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
@@ -340,6 +348,7 @@ object CoreServiceManager {
         }
 
         connectionTestScope.coroutineContext.cancelChildren()
+        val epoch = probeEpoch.capture()
         connectionTestScope.launch {
             var time = -1L
             var errorStr = ""
@@ -369,7 +378,7 @@ object CoreServiceManager {
                 ipAddress = endpoint?.ipAddress,
             )
             withContext(Dispatchers.Main.immediate) {
-                if (isRunning() && !isReloading) {
+                if (isRunning() && !isReloading && probeEpoch.isCurrent(epoch) && getService() === service) {
                     observeShield(service, if (time >= 0) ShieldLifecycleObserver.Event.CORE_PROBE_OK else ShieldLifecycleObserver.Event.CORE_PROBE_FAILED)
                     MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_RESULT, result, requestId)
                 } else {
