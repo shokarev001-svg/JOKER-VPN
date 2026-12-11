@@ -27,6 +27,7 @@ class NetworkMonitor(
     private val connectivity: ConnectivityManager,
     private val onUnderlyingNetworksChanged: (Array<Network>?) -> Unit,
     private val onHandover: () -> Unit,
+    private val onTopologyChanged: (Boolean) -> Unit = {},
 ) {
     private companion object {
         const val HANDOVER_DEBOUNCE_MS = 1000L
@@ -56,7 +57,9 @@ class NetworkMonitor(
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             if (!registered) return
+            val changed = !upstream.isCurrent(network)
             val reconnect = upstream.available(network)
+            if (changed) onTopologyChanged(true)
             onUnderlyingNetworksChanged(arrayOf(network))
             if (reconnect) scheduleHandover(network)
         }
@@ -69,6 +72,7 @@ class NetworkMonitor(
 
         override fun onLost(network: Network) {
             if (!registered || !upstream.lost(network)) return
+            onTopologyChanged(false)
             handoverJob?.cancel()
             handoverJob = null
             onUnderlyingNetworksChanged(null)

@@ -10,5 +10,15 @@ fun main() {
             count++
         }
     }
+    val epoch = ProbeEpoch()
+    val initial = epoch.capture()
+    check(epoch.isCurrent(initial)); count++
+    epoch.invalidate()
+    check(!epoch.isCurrent(initial)); count++
+    val next = epoch.capture()
+    check(epoch.isCurrent(next)); count++
+    epoch.invalidate()
+    check(!epoch.isCurrent(next)); count++
+    check(!epoch.isCurrent(initial)); count++
     println("ShieldLifecycleObserver: $count scenarios passed")
 }
