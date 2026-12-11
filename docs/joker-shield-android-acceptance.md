@@ -4,7 +4,7 @@ Status: test plan, not completed tests. Use only a separately installed debug AP
 
 ## Build acceptance
 - CI reports successful compilation and artifact creation.
-- Verify APK digest, debug signature, distinct package com.joker.vpn.shieldtest, and expected ABI.
+- Verify APK digest, pinned dedicated test signing certificate, distinct package com.joker.vpn.shieldtest.stable, and arm64-v8a ABI. Match the exact CI source SHA and artifact ID; older debug packages are not interchangeable.
 - Record exact source commit, core version and Android API level.
 - A debug APK is not a production update.
 
@@ -30,7 +30,22 @@ Status: test plan, not completed tests. Use only a separately installed debug AP
 | A17 | Rollback attempt | Reject stale managed configuration |
 | A18 | Remove debug app | Original app still installed with its data |
 
+## Regression scenarios for recovery changes (PRs 52–57)
+
+These are additional device/lab checks, not completed tests. Only execute on a test profile and authorized lab endpoints. Preserve the production app and all subscriber data.
+
+| ID | Scenario | Expected evidence |
+|---|---|---|
+| R01 | Wi-Fi → cellular → original Wi-Fi in rapid succession | Older delayed handover discarded; no overlapping native reloads; latest connection test belongs to final network |
+| R02 | Network loss during a connection test | Old probe cannot be published as a result for the new session |
+| R03 | Change UI-selected profile during an active test connection | Network handover keeps the explicitly started profile; no silent substitution |
+| R04 | User stops VPN during a pending or active reload | No unexpected restart; no stale success; verify actual native shutdown and OS routing |
+| R05 | Revoke permission while reload is pending | No reconnect without authorization; service and UI reflect stopped state |
+| R06 | Approved independent test endpoint unavailable, then restored | Record actual authenticated recovery or failure; no claims of reserve switching unless independently validated |
+
+Record for each case: source SHA, CI run and artifact ID, Android API level, test network category, UTC time, PASS/FAIL/BLOCKED, redacted observations, recovery duration where measured, and leak-check evidence if applicable. Never record subscriber keys or traffic contents. All R01–R06 begin NOT RUN. R04/R05 require a build containing PR 57 or equivalent changes. R06 requires independent lab infrastructure; automatic node switching is not implemented by PRs 52–57.
+
 Run A10 only with user consent and a known recovery method for Android lockdown. Only one VPN can own the Android VPN slot at a time: separate package installation does not mean simultaneous VPN tunnels.
 
 ## Release gate
-Each case is NOT RUN until evidence is recorded. Record PASS/FAIL/BLOCKED, redacted observations and build SHA. Unit policy tests do not establish device leak prevention, operational failover or resistance to network filtering. No subscriber rollout without verified device tests, authorized infrastructure, backup recovery and a reviewed release build.
+Each case is NOT RUN until evidence is recorded. Record PASS/FAIL/BLOCKED, redacted observations and build SHA. Unit policy tests do not establish device leak prevention, operational failover or resistance to network filtering. No subscriber rollout without verified A01–A18 and R01–R06 device tests, authorized infrastructure, backup recovery and a reviewed release build. A successful policy-only CI run cannot substitute for a successful Android APK build.
