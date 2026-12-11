@@ -151,3 +151,6 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ForecastQuality.kt tools/shield/ForecastQualityCheck.kt -include-runtime -d "$out/quality.jar"
           java -jar "$out/quality.jar"
+      - name: Verify actual loopback TCP reachability
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_loopback_probe.py' -v
