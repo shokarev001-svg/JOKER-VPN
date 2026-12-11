@@ -130,3 +130,10 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/AdaptiveEvidence.kt tools/shield/AdaptiveEvidenceCheck.kt -include-runtime -d "$out/adaptive.jar"
           java -jar "$out/adaptive.jar"
+      - name: Verify AI CORE advisory capacity baseline
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/CapacityAdvisor.kt tools/shield/CapacityAdvisorCheck.kt -include-runtime -d "$out/capacity.jar"
+          java -jar "$out/capacity.jar"
