@@ -37,4 +37,4 @@ Compare each profile with its own unimpaired baseline. Record failed trials as w
 
 ## Release gate
 
-All cases are NOT RUN. Require the existing A01–A18 and R01–R06 acceptance checks as well as the relevant transport cases. Target controlled recovery under 30 seconds; measure, do not guarantee. Never claim resistance to a particular filtering system without reproducible authorized network measurements. No deployment until provider rules and applicable obligations are reviewed and the owner approves rollout. No server provisioned by this change.
+All cases are NOT RUN. The release-record completeness check requires all 34 A01–A18, R01–R06 and T01–T10 case IDs to be PASS. An unsupported or untested case remains BLOCKED or NOT_RUN; do not silently omit it or fabricate a PASS. A complete record is not authenticated evidence or release approval. Target controlled recovery under 30 seconds; measure, do not guarantee. Never claim resistance to a particular filtering system without reproducible authorized network measurements. No deployment until provider rules and applicable obligations are reviewed and the owner approves rollout. No server provisioned by this change.

@@ -15,7 +15,22 @@ class DeviceEvidenceTests(unittest.TestCase):
     def test_missing_case(self):
         r = self.report()
         r["cases"].pop()
-        self.assertEqual(evaluate(r)["outstanding"], ["R06"])
+        self.assertEqual(evaluate(r)["outstanding"], ["T10"])
+
+    def test_legacy_record_cannot_pass_transport_gate(self):
+        r = self.report()
+        r["cases"] = [c for c in r["cases"] if not c["id"].startswith("T")]
+        result = evaluate(r)
+        self.assertFalse(result["record_complete"])
+        self.assertEqual(result["outstanding"], [f"T{i:02}" for i in range(1, 11)])
+
+    def test_each_transport_case_required(self):
+        self.assertEqual(len(REQUIRED), 34)
+        for i in range(1, 11):
+            target = f"T{i:02}"
+            r = self.report()
+            next(c for c in r["cases"] if c["id"] == target)["status"] = "BLOCKED"
+            self.assertEqual(evaluate(r)["outstanding"], [target])
 
     def test_nonpassing(self):
         for status in ("FAIL", "BLOCKED", "NOT_RUN"):
