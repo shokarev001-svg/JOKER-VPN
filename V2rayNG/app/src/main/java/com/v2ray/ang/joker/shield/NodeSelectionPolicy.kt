@@ -37,7 +37,8 @@ object NodeSelectionPolicy {
         if (!networkAvailable) return Decision(Action.WAIT)
         fun fresh(n: Node) = nowMs - n.observedAtMs <= MAX_AGE_MS
         val current = nodes.firstOrNull { it.id == currentId }
-        if (current != null && fresh(current) && current.health == Health.TUNNEL_VERIFIED) {
+        if (current != null && current.cooldownUntilMs <= nowMs &&
+            fresh(current) && current.health == Health.TUNNEL_VERIFIED) {
             return Decision(Action.KEEP, current.id)
         }
         // Auth rejection requires an explicit new authorized configuration;
