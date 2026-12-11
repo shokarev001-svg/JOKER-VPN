@@ -79,6 +79,16 @@ public final class SignedConfigVerifierCheck {
         modifiedSignature[0] ^= 1;
         reject(() -> SignedConfigVerifier.verify(key, 1, n, v, i, e, p, modifiedSignature));
         reject(() -> SignedConfigVerifier.verify(key, Long.MAX_VALUE, n, v, i, e, p, sig));
+        // A restart may reauthenticate only the exact committed version.
+        check(Arrays.equals(p, SignedConfigVerifier.verifyCommitted(key, v, n, v, i, e, p, sig)));
+        reject(() -> SignedConfigVerifier.verifyCommitted(key, v + 1, n, v, i, e, p, sig));
+        reject(() -> SignedConfigVerifier.verifyCommitted(key, v - 1, n, v, i, e, p, sig));
+        reject(() -> SignedConfigVerifier.verifyCommitted(key, 0, n, v, i, e, p, sig));
+        reject(() -> SignedConfigVerifier.verifyCommitted(key, Long.MIN_VALUE, n, v, i, e, p, sig));
+        reject(() -> SignedConfigVerifier.verifyCommitted(key, v, e, v, i, e, p, sig));
+        reject(() -> SignedConfigVerifier.verifyCommitted(key, v, n, v, i, e, new byte[]{9}, sig));
+        reject(() -> SignedConfigVerifier.verifyCommitted((RSAPublicKey) other.getPublic(), v, n, v, i, e, p, sig));
+        reject(() -> SignedConfigVerifier.verify(key, v, n, v, i, e, p, sig));
         System.out.println("SignedConfigVerifier: " + checks + " checks passed");
     }
 }
