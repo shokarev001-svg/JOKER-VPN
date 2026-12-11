@@ -120,7 +120,26 @@ jobs:
         PY
         printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
         chmod 755 gradlew
-        ./gradlew --no-daemon :app:assemblePlaystoreDebug -PABI_FILTERS=arm64-v8a
+        # Retry only the previously observed Kotlin plugin resolution failure.
+        # Never retry signing, or ignore actual source compilation errors.
+        log="$(mktemp)"
+        trap 'rm -f "$log"' EXIT
+        for attempt in 1 2; do
+          if ./gradlew --no-daemon :app:assemblePlaystoreDebug -PABI_FILTERS=arm64-v8a >"$log" 2>&1; then
+            cat "$log"
+            exit 0
+          else
+            rc=$?
+          fi
+          cat "$log"
+          if [ "$attempt" -eq 1 ] && grep -Fq "Plugin [id: 'org.jetbrains.kotlin.android'" "$log" && grep -Fq "was not found in any of the following sources" "$log"; then
+            echo "::warning::Kotlin plugin resolution failed; retrying once with unchanged dependencies."
+            sleep 15
+          else
+            exit "$rc"
+          fi
+        done
+        exit 1
     - name: Sign isolated APK with permanent test key
       shell: bash
       env:
