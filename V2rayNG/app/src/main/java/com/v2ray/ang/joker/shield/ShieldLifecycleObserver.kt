@@ -19,3 +19,11 @@ internal class ProbeEpoch {
     fun invalidate() { generation.incrementAndGet() }
     fun isCurrent(token: Long): Boolean = generation.get() == token
 }
+
+/** Prevent overlapping reload attempts; does not serialize native service shutdown. */
+internal class ReloadGate {
+    private val active = java.util.concurrent.atomic.AtomicBoolean(false)
+    fun tryAcquire(): Boolean = active.compareAndSet(false, true)
+    fun isActive(): Boolean = active.get()
+    fun release() { active.set(false) }
+}
