@@ -123,3 +123,10 @@ jobs:
       - name: Verify device acceptance record completeness gate
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_device_evidence_gate.py' -v
+      - name: Verify bounded configuration record framing
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          javac --release 8 -d "$out" V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ConfigEnvelopeRecord.java tools/shield/ConfigEnvelopeRecordCheck.java
+          java -cp "$out" com.v2ray.ang.joker.shield.ConfigEnvelopeRecordCheck
