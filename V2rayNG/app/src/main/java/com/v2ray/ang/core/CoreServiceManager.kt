@@ -26,6 +26,7 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.joker.shield.ProbeEpoch
+import com.v2ray.ang.joker.shield.ReloadGate
 import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
 import com.v2ray.ang.joker.shield.TransportReadiness
 import com.v2ray.ang.service.CoreVpnService
@@ -61,8 +62,9 @@ object CoreServiceManager {
     private val probeEpoch = ProbeEpoch()
     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    @Volatile
-    private var isReloading = false
+    private val lifecycleEpoch = ProbeEpoch()
+    private val reloadGate = ReloadGate()
+    private val isReloading: Boolean get() = reloadGate.isActive()
 
     /** Tun descriptor the core was started with, null in the proxy only and root run modes. */
     private var currentVpnInterface: ParcelFileDescriptor? = null
@@ -107,6 +109,7 @@ object CoreServiceManager {
             return false
         }
 
+        lifecycleEpoch.invalidate()
         try {
             doStartCoreLoop(service, vpnInterface)
             return true
@@ -209,6 +212,7 @@ object CoreServiceManager {
      * @return True if the core was stopped successfully, false otherwise.
      */
     fun stopCoreLoop(): Boolean {
+        lifecycleEpoch.invalidate()
         probeEpoch.invalidate()
         runningProfileGuid = null
         connectionTestScope.coroutineContext.cancelChildren()
@@ -278,21 +282,24 @@ object CoreServiceManager {
      * @return True if the core is running again.
      */
     private fun reloadCore(): Boolean {
-        if (isReloading) return false
+        val epoch = lifecycleEpoch.capture()
         val service = getService() ?: return false
         if (!isRunning()) return false
         val guid = runningProfileGuid ?: return false
+        if (!reloadGate.tryAcquire()) return false
+        fun stillCurrent() = lifecycleEpoch.isCurrent(epoch) && getService() === service && runningProfileGuid == guid
 
         return try {
+            if (!stillCurrent() || !isRunning()) return false
             val tunFd = currentVpnInterface
 
-            isReloading = true
             probeEpoch.invalidate()
             connectionTestScope.coroutineContext.cancelChildren()
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_STARTED)
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
 
             coreController.stopLoop()
+            if (!stillCurrent()) return false
             launchCore(service, tunFd, guid, isReload = true)
 
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_SUCCEEDED)
@@ -305,7 +312,7 @@ object CoreServiceManager {
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
             false
         } finally {
-            isReloading = false
+            reloadGate.release()
         }
     }
 
