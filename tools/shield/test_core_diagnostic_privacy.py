@@ -30,5 +30,21 @@ class DiagnosticPrivacyTests(unittest.TestCase):
         self.assertIn('val message = "Failed to start VPN core"', self.source)
         self.assertIn('val message = "Failed to reload VPN core"', self.source)
 
+class ConfigDiagnosticPrivacyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = SOURCE.with_name("CoreConfigManager.kt").read_text(encoding="utf-8")
+
+    def test_config_parser_errors_are_generic(self):
+        self.assertNotIn("e.message", self.source)
+        self.assertNotIn('config", e)', self.source)
+        self.assertNotIn('speedtest", e)', self.source)
+
+    def test_outbound_labels_not_in_diagnostics(self):
+        # All logging calls, including multiline calls, in this specific file.
+        for call in re.findall(r'LogUtil\.[ewid]\([^)]*\)', self.source, re.S):
+            self.assertNotIn("${resolvedOutbound.tag}", call)
+            self.assertNotIn("$outboundTag", call)
+
 if __name__ == "__main__":
     unittest.main()
