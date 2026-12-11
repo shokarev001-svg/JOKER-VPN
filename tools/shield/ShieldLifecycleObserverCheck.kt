@@ -20,5 +20,15 @@ fun main() {
     epoch.invalidate()
     check(!epoch.isCurrent(next)); count++
     check(!epoch.isCurrent(initial)); count++
+    val gate = ReloadGate()
+    check(!gate.isActive()); count++
+    check(gate.tryAcquire()); count++
+    check(gate.isActive()); count++
+    check(!gate.tryAcquire()); count++
+    gate.release()
+    check(!gate.isActive()); count++
+    check(gate.tryAcquire()); count++
+    gate.release()
+    check(!gate.isActive()); count++
     println("ShieldLifecycleObserver: $count scenarios passed")
 }
