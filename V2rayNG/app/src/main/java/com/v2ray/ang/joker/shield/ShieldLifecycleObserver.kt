@@ -8,6 +8,18 @@ object ShieldLifecycleObserver {
     enum class Event { CORE_STARTED, START_FAILED, STOPPED, REVOKED, DESTROYED, RELOAD_STARTED, RELOAD_SUCCEEDED, RELOAD_FAILED, CORE_PROBE_OK, CORE_PROBE_FAILED, NETWORK_CHANGED, NETWORK_LOST }
     enum class Lockdown { ENABLED, DISABLED, UNKNOWN }
 
+    /**
+     * OS policy observation only. Unknown or contradictory readings cannot
+     * confirm lockdown. The OS, not this classifier, blocks non-VPN traffic.
+     */
+    fun classifyLockdown(alwaysOn: Boolean?, lockdown: Boolean?): Lockdown =
+        when {
+            alwaysOn == true && lockdown == true -> Lockdown.ENABLED
+            alwaysOn == null || lockdown == null -> Lockdown.UNKNOWN
+            alwaysOn == false && lockdown == true -> Lockdown.UNKNOWN
+            else -> Lockdown.DISABLED
+        }
+
     private val journal = ShieldHealthJournal()
 
     fun recordDiagnostic(event: Event, lockdown: Lockdown, elapsedMs: Long): String =
