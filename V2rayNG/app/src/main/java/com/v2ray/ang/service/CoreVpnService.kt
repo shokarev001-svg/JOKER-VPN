@@ -377,7 +377,7 @@ class CoreVpnService : VpnService(), ServiceControl {
                 else ShieldLifecycleObserver.Lockdown.DISABLED
             }.getOrDefault(ShieldLifecycleObserver.Lockdown.UNKNOWN)
         } else ShieldLifecycleObserver.Lockdown.UNKNOWN
-        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.diagnostic(event, lockdown))
+        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.recordDiagnostic(event, lockdown, android.os.SystemClock.elapsedRealtime()))
     }
 
     fun tryLockStart(): Boolean {
