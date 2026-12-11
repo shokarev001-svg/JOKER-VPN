@@ -120,3 +120,6 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/service/UpstreamTracker.kt tools/shield/UpstreamTrackerCheck.kt -include-runtime -d "$out/upstream.jar"
           java -jar "$out/upstream.jar"
+      - name: Verify device acceptance record completeness gate
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_device_evidence_gate.py' -v
