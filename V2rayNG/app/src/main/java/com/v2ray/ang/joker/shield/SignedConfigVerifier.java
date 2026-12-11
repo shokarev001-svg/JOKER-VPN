@@ -35,6 +35,24 @@ public final class SignedConfigVerifier {
         return snapshot;
     }
 
+    /**
+     * Reauthenticate a previously committed envelope after process restart.
+     * committedVersion must come from the trusted durable version record, not
+     * from the envelope being checked. No older or uncommitted version is usable.
+     * The caller must persist the envelope and version atomically and protect
+     * the version record from rollback. This method does not provide storage.
+     */
+    public static byte[] verifyCommitted(RSAPublicKey pinnedKey, long committedVersion,
+                                         long now, long version, long issued, long expires,
+                                         byte[] payload, byte[] signature)
+            throws GeneralSecurityException, IOException {
+        if (committedVersion <= 0 || version != committedVersion) {
+            throw new GeneralSecurityException("Configuration version not committed");
+        }
+        return verify(pinnedKey, committedVersion - 1, now, version, issued, expires,
+                payload, signature);
+    }
+
     static byte[] signingBytes(long version, long issued, long expires, byte[] payload)
             throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
