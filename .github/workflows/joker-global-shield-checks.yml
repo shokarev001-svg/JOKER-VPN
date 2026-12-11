@@ -123,3 +123,10 @@ jobs:
       - name: Verify device acceptance record completeness gate
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_device_evidence_gate.py' -v
+      - name: Verify adaptive fault evidence classification
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/AdaptiveEvidence.kt tools/shield/AdaptiveEvidenceCheck.kt -include-runtime -d "$out/adaptive.jar"
+          java -jar "$out/adaptive.jar"
