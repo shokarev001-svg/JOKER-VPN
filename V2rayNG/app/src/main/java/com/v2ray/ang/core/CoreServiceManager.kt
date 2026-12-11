@@ -53,6 +53,8 @@ object CoreServiceManager {
     private val coreController: CoreController = CoreNativeManager.newCoreController(CoreCallback())
     private val mMsgReceive = ReceiveMessageHandler()
     private var currentConfig: ProfileItem? = null
+    // Bind automatic handover to the explicitly started profile, not the UI selection.
+    @Volatile private var runningProfileGuid: String? = null
     private var processFinder: XrayProcessFinder? = null
     private var browserDialer: IDialerService? = null
     private var networkMonitor: NetworkMonitor? = null
@@ -126,13 +128,15 @@ object CoreServiceManager {
         ContextCompat.registerReceiver(service, mMsgReceive, mFilter, Utils.receiverFlags())
 
         currentVpnInterface = vpnInterface
-        launchCore(service, vpnInterface)
+        val guid = MmkvManager.getSelectServer() ?: error("No server selected")
+        runningProfileGuid = null
+        launchCore(service, vpnInterface, guid)
+        runningProfileGuid = guid
         startNetworkMonitor(service)
     }
 
     @Throws(Exception::class)
-    private fun launchCore(service: Service, vpnInterface: ParcelFileDescriptor?, isReload: Boolean = false) {
-        val guid = MmkvManager.getSelectServer() ?: error("No server selected")
+    private fun launchCore(service: Service, vpnInterface: ParcelFileDescriptor?, guid: String, isReload: Boolean = false) {
         val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
 
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
@@ -206,6 +210,7 @@ object CoreServiceManager {
      */
     fun stopCoreLoop(): Boolean {
         probeEpoch.invalidate()
+        runningProfileGuid = null
         connectionTestScope.coroutineContext.cancelChildren()
         val service = getService() ?: return false
 
@@ -255,7 +260,7 @@ object CoreServiceManager {
         networkMonitor = NetworkMonitor(
             connectivity = connectivity,
             onUnderlyingNetworksChanged = { networks -> serviceControl?.get()?.setUnderlyingNetworks(networks) },
-            onHandover = { reloadCore() },
+            onHandover = { if (getService() === service) reloadCore() },
             onTopologyChanged = { available ->
                 probeEpoch.invalidate()
                 observeShield(service, if (available) ShieldLifecycleObserver.Event.NETWORK_CHANGED else ShieldLifecycleObserver.Event.NETWORK_LOST)
@@ -276,6 +281,7 @@ object CoreServiceManager {
         if (isReloading) return false
         val service = getService() ?: return false
         if (!isRunning()) return false
+        val guid = runningProfileGuid ?: return false
 
         return try {
             val tunFd = currentVpnInterface
@@ -287,7 +293,7 @@ object CoreServiceManager {
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
 
             coreController.stopLoop()
-            launchCore(service, tunFd, isReload = true)
+            launchCore(service, tunFd, guid, isReload = true)
 
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_SUCCEEDED)
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
