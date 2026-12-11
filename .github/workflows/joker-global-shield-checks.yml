@@ -154,3 +154,6 @@ jobs:
       - name: Verify actual loopback TCP reachability
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_loopback_probe.py' -v
+      - name: Check Android core diagnostic privacy
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_core_diagnostic_privacy.py' -v
