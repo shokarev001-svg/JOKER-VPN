@@ -412,7 +412,7 @@ object CoreServiceManager {
     private fun observeShield(service: Service, event: ShieldLifecycleObserver.Event) {
         if (service !is CoreVpnService) return
         // Core measurement does not establish OS routing or DNS safety.
-        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.diagnostic(event, ShieldLifecycleObserver.Lockdown.UNKNOWN))
+        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.recordDiagnostic(event, ShieldLifecycleObserver.Lockdown.UNKNOWN, android.os.SystemClock.elapsedRealtime()))
     }
 
     private fun getService(): Service? {
