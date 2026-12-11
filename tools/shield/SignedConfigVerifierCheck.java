@@ -56,6 +56,29 @@ public final class SignedConfigVerifierCheck {
         RSAPublicKey weak = (RSAPublicKey) gen.generateKeyPair().getPublic();
         reject(() -> SignedConfigVerifier.verify(weak, 1, n, v, i, e, p, sig));
         check(Arrays.equals(p, SignedConfigVerifier.verify(key, 0, n, v, i, e, p, sig)));
+        // Boundary and ownership checks for the authenticated configuration snapshot.
+        reject(() -> SignedConfigVerifier.verify(key, 1, n, v, i, e, null, sig));
+        reject(() -> SignedConfigVerifier.verify(key, 1, n, v, i, e, p, null));
+        reject(() -> SignedConfigVerifier.verify(key, 1, -1, v, i, e, p, sig));
+        reject(() -> SignedConfigVerifier.verify(key, 1, n, v, -1, e, p, sig));
+        reject(() -> SignedConfigVerifier.verify(key, 1, n, v, i, i, p, sig));
+        byte[] boundary = new byte[256 * 1024];
+        boundary[boundary.length - 1] = 42;
+        long maxExpiry = i + 604800;
+        byte[] boundarySig = sign(trusted, v, i, maxExpiry, boundary);
+        byte[] boundaryOut = SignedConfigVerifier.verify(key, 1, n, v, i, maxExpiry, boundary, boundarySig);
+        check(Arrays.equals(boundary, boundaryOut));
+        boundary[boundary.length - 1] = 43;
+        check(boundaryOut[boundaryOut.length - 1] == 42);
+        reject(() -> SignedConfigVerifier.verify(key, 1, n, v, i, maxExpiry, boundary, boundarySig));
+        byte[] one = {7};
+        byte[] oneSig = sign(trusted, v, n, n + 1, one);
+        check(Arrays.equals(one, SignedConfigVerifier.verify(key, 1, n, v, n, n + 1, one, oneSig)));
+        reject(() -> SignedConfigVerifier.verify(key, 1, n + 1, v, n, n + 1, one, oneSig));
+        byte[] modifiedSignature = sig.clone();
+        modifiedSignature[0] ^= 1;
+        reject(() -> SignedConfigVerifier.verify(key, 1, n, v, i, e, p, modifiedSignature));
+        reject(() -> SignedConfigVerifier.verify(key, Long.MAX_VALUE, n, v, i, e, p, sig));
         System.out.println("SignedConfigVerifier: " + checks + " checks passed");
     }
 }
