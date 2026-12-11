@@ -137,3 +137,17 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/CapacityAdvisor.kt tools/shield/CapacityAdvisorCheck.kt -include-runtime -d "$out/capacity.jar"
           java -jar "$out/capacity.jar"
+      - name: Verify bounded configuration record framing
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          javac --release 8 -d "$out" V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ConfigEnvelopeRecord.java tools/shield/ConfigEnvelopeRecordCheck.java
+          java -cp "$out" com.v2ray.ang.joker.shield.ConfigEnvelopeRecordCheck
+      - name: Verify AI CORE forecast quality evaluation
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ForecastQuality.kt tools/shield/ForecastQualityCheck.kt -include-runtime -d "$out/quality.jar"
+          java -jar "$out/quality.jar"
