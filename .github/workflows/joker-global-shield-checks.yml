@@ -10,6 +10,7 @@ on:
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/NetworkMonitor.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/UpstreamTracker.kt'
       - 'V2rayNG/app/src/main/AndroidManifest.xml'
       - '.github/workflows/joker-global-shield-checks.yml'
   pull_request:
@@ -20,6 +21,7 @@ on:
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/NetworkMonitor.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/UpstreamTracker.kt'
       - 'V2rayNG/app/src/main/AndroidManifest.xml'
       - '.github/workflows/joker-global-shield-checks.yml'
   workflow_dispatch:
@@ -111,3 +113,10 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/TransportReadiness.kt tools/shield/TransportReadinessCheck.kt -include-runtime -d "$out/transports.jar"
           java -jar "$out/transports.jar"
+      - name: Verify upstream handover generations
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/service/UpstreamTracker.kt tools/shield/UpstreamTrackerCheck.kt -include-runtime -d "$out/upstream.jar"
+          java -jar "$out/upstream.jar"
