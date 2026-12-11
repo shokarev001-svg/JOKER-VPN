@@ -30,5 +30,26 @@ fun main() {
     check(gate.tryAcquire()); count++
     gate.release()
     check(!gate.isActive()); count++
+    val journal = ShieldHealthJournal()
+    val lost = ShieldLifecycleObserver.Event.NETWORK_LOST
+    val reload = ShieldLifecycleObserver.Event.RELOAD_FAILED
+    val probe = ShieldLifecycleObserver.Event.CORE_PROBE_FAILED
+    val start = ShieldLifecycleObserver.Event.CORE_STARTED
+    check(journal.record(lost, 0).networkLosses == 1); count++
+    check(journal.record(reload, 1000).reloadFailures == 1); count++
+    val summary = journal.record(probe, 2000)
+    check(summary == ShieldHealthJournal.Summary(1,1,1,3,false)); count++
+    check(journal.record(start, 59999).networkLosses == 1); count++
+    check(journal.record(start, 60000).networkLosses == 0); count++
+    check(journal.record(start, 62000).probeFailures == 0); count++
+    val burst = ShieldHealthJournal()
+    repeat(64) { burst.record(lost, 0) }
+    check(burst.record(reload, 1) == ShieldHealthJournal.Summary(63,1,0,64,true)); count++
+    check(!burst.record(start, 60000).truncated); count++
+    check(burst.record(start, 1).truncated); count++
+    check(burst.record(start, 2).observedEvents == 1); count++
+    check(burst.record(start, -1).observedEvents == 0); count++
+    val line = ShieldLifecycleObserver.recordDiagnostic(start, ShieldLifecycleObserver.Lockdown.UNKNOWN, 0)
+    check("tunnel=UNVERIFIED" in line && "events=1" in line && "PROTECTED" !in line); count++
     println("ShieldLifecycleObserver: $count scenarios passed")
 }
