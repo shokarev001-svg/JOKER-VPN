@@ -137,3 +137,10 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/CapacityAdvisor.kt tools/shield/CapacityAdvisorCheck.kt -include-runtime -d "$out/capacity.jar"
           java -jar "$out/capacity.jar"
+      - name: Verify AI CORE forecast quality evaluation
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ForecastQuality.kt tools/shield/ForecastQualityCheck.kt -include-runtime -d "$out/quality.jar"
+          java -jar "$out/quality.jar"
