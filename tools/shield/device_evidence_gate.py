@@ -6,7 +6,8 @@ import re
 import sys
 
 REQUIRED = frozenset([f"A{i:02}" for i in range(1, 19)] +
-                     [f"R{i:02}" for i in range(1, 7)])
+                     [f"R{i:02}" for i in range(1, 7)] +
+                     [f"T{i:02}" for i in range(1, 11)])
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT_RUN"}
 
 def evaluate(report):
