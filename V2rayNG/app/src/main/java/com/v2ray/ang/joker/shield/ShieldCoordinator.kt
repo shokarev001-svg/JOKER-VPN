@@ -13,7 +13,9 @@ object ShieldCoordinator {
         val nodes: List<NodeSelectionPolicy.Node>,
         val currentId: String?,
         val failures: Int,
-        val jitterMs: Long = 0
+        val jitterMs: Long = 0,
+        // Caller binds traffic evidence to the authenticated node in this session.
+        val evidenceNodeId: String? = null
     )
     data class Decision(
         val action: Action,
@@ -46,7 +48,8 @@ object ShieldCoordinator {
             NodeSelectionPolicy.Action.STOP -> hold(Action.HOLD_UNSAFE)
             NodeSelectionPolicy.Action.WAIT -> hold(Action.WAIT_NODE)
             NodeSelectionPolicy.Action.KEEP ->
-                if (safety.mayReportProtected) Decision(Action.PROTECTED, selection.nodeId)
+                if (safety.mayReportProtected && selection.nodeId != null &&
+                    input.evidenceNodeId == selection.nodeId) Decision(Action.PROTECTED, selection.nodeId)
                 else hold(Action.RECHECK)
             NodeSelectionPolicy.Action.VERIFY_CANDIDATE -> {
                 val retry = RecoveryPolicy.decide(
