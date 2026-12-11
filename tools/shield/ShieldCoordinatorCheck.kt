@@ -6,13 +6,16 @@ fun main() {
         pass, pass, pass, pass, 1000, 1000)
     val good = NodeSelectionPolicy.Node("a", 0, NodeSelectionPolicy.Health.TUNNEL_VERIFIED, 1000)
     val candidate = NodeSelectionPolicy.Node("b", 1, NodeSelectionPolicy.Health.TCP_ONLY, 1000)
-    val base = ShieldCoordinator.Input(safe, listOf(good, candidate), "a", 0)
+    val base = ShieldCoordinator.Input(safe, listOf(good, candidate), "a", 0, evidenceNodeId = "a")
     var checks = 0
     fun verify(i: ShieldCoordinator.Input, action: ShieldCoordinator.Action) {
         check(ShieldCoordinator.decide(i).action == action)
         checks++
     }
     verify(base, ShieldCoordinator.Action.PROTECTED)
+    verify(base.copy(evidenceNodeId = null), ShieldCoordinator.Action.RECHECK)
+    verify(base.copy(evidenceNodeId = "b"), ShieldCoordinator.Action.RECHECK)
+    verify(base.copy(currentId = "b", nodes = listOf(candidate.copy(health = NodeSelectionPolicy.Health.TUNNEL_VERIFIED))), ShieldCoordinator.Action.RECHECK)
     verify(base.copy(safety = safe.copy(userWantsVpn = false)), ShieldCoordinator.Action.STOPPED)
     verify(base.copy(safety = safe.copy(osLockdownConfirmed = false)), ShieldCoordinator.Action.REQUIRE_LOCKDOWN)
     verify(base.copy(safety = safe.copy(configurationValid = false)), ShieldCoordinator.Action.HOLD_UNSAFE)
