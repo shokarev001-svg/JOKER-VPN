@@ -30,6 +30,22 @@ class DiagnosticPrivacyTests(unittest.TestCase):
         self.assertIn('val message = "Failed to start VPN core"', self.source)
         self.assertIn('val message = "Failed to reload VPN core"', self.source)
 
+class ReloadResultGuardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        source = SOURCE.read_text(encoding="utf-8")
+        cls.reload = source.split("private fun reloadCore(): Boolean {", 1)[1].split("reloadGate.release()", 1)[0]
+
+    def test_reload_success_rechecks_session_and_running_core(self):
+        after_launch = self.reload.split("launchCore(service, tunFd, guid, isReload = true)", 1)[1]
+        before_success = after_launch.split("ShieldLifecycleObserver.Event.RELOAD_SUCCEEDED", 1)[0]
+        self.assertIn("if (!stillCurrent() || !isRunning()) return false", before_success)
+
+    def test_reload_failure_rechecks_session_before_reporting(self):
+        failure = self.reload.split("catch (e: Exception)", 1)[1]
+        before_failure = failure.split("ShieldLifecycleObserver.Event.RELOAD_FAILED", 1)[0]
+        self.assertIn("if (!stillCurrent()) return false", before_failure)
+
 class ConfigDiagnosticPrivacyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
