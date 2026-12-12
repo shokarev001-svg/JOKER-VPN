@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 from backup_integrity import verify_encrypted_artifact
 
 class BackupIntegrityTests(unittest.TestCase):
@@ -57,6 +58,39 @@ class BackupIntegrityTests(unittest.TestCase):
     def test_missing(self):
         with self.assertRaises(FileNotFoundError):
             verify_encrypted_artifact(self.root / "missing", self.digest)
+
+    def test_artifact_mutated_during_read_is_rejected(self):
+        real_read = os.read
+        changed = False
+        def read_then_mutate(fd, size):
+            nonlocal changed
+            data = real_read(fd, size)
+            if data and not changed:
+                changed = True
+                # Append through a separate descriptor after the first read.
+                with self.file.open("ab") as writer:
+                    writer.write(b"changed during verification")
+            return data
+        with mock.patch("backup_integrity.os.read", side_effect=read_then_mutate):
+            with self.assertRaisesRegex(ValueError, "changed during verification"):
+                verify_encrypted_artifact(self.file, self.digest)
+        self.assertTrue(changed)
+
+    def test_artifact_growth_above_limit_is_rejected(self):
+        real_read = os.read
+        changed = False
+        def read_then_grow(fd, size):
+            nonlocal changed
+            data = real_read(fd, size)
+            if data and not changed:
+                changed = True
+                with self.file.open("ab") as writer:
+                    writer.write(b"extra")
+            return data
+        with mock.patch("backup_integrity.os.read", side_effect=read_then_grow):
+            with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                verify_encrypted_artifact(self.file, self.digest, len(self.data))
+        self.assertTrue(changed)
 
     def test_invalid_limit(self):
         for value in (0, -1, True, 17*1024**3):
