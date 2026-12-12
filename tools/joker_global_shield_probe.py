@@ -82,6 +82,58 @@ def early_warning(samples, now_ms):
         return result("latency_watch")
     return result("no_warning")
 
+def corroborate_warnings(node_id, generation, now_ms, trusted_domains, reports):
+    """Advisory correlation only. Caller authenticates each report, maps its
+    monitor to an independent fault domain and supplies comparable UTC times.
+    This function cannot establish monitor independence or tunnel health.
+    """
+    def result(state, failed=0, watch=0, quiet=0):
+        return {"state": state, "failed_domains": failed, "watch_domains": watch,
+                "quiet_domains": quiet, "tunnel_verified": False}
+    def valid_id(value):
+        return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,48}", value) is not None
+    if (not valid_id(node_id) or type(generation) is not int or generation <= 0
+            or type(now_ms) is not int or now_ms < 0
+            or not isinstance(trusted_domains, list) or not 2 <= len(trusted_domains) <= 16
+            or not all(valid_id(d) for d in trusted_domains)
+            or len(set(trusted_domains)) != len(trusted_domains)
+            or not isinstance(reports, list) or len(reports) > 64):
+        return result("insufficient")
+    votes = {}
+    states = {"no_warning", "latency_watch", "repeated_reachability_failure",
+              "mixed_evidence", "insufficient"}
+    for report in reports:
+        if not isinstance(report, dict):
+            return result("insufficient")
+        domain = report.get("domain")
+        stamp = report.get("observed_at_ms")
+        state = report.get("state")
+        if (not valid_id(domain) or domain not in trusted_domains
+                or report.get("node_id") != node_id
+                or type(report.get("generation")) is not int or report["generation"] != generation
+                or type(stamp) is not int or not 0 <= stamp <= now_ms or now_ms - stamp > 120000
+                or not isinstance(state, str) or state not in states
+                or report.get("tunnel_verified") is not False):
+            return result("insufficient")
+        votes.setdefault(domain, set()).add(state)
+    if any(len(v) != 1 for v in votes.values()):
+        return result("conflicting_evidence")
+    failed = sum(v == {"repeated_reachability_failure"} for v in votes.values())
+    watch = sum(v == {"latency_watch"} for v in votes.values())
+    quiet = sum(v == {"no_warning"} for v in votes.values())
+    if failed and quiet:
+        state = "path_disagreement"
+    elif failed >= 2:
+        state = "corroborated_reachability_warning"
+    elif failed or watch:
+        state = "watch"
+    elif quiet >= 2:
+        state = "no_warning_observed"
+    else:
+        state = "insufficient"
+    return result(state, failed, watch, quiet)
+
+
 def observe(node, count, timeout, emit, clock=time.monotonic, pause=time.sleep, measure=probe):
     """Finite, read-only monitoring session for one authorized endpoint.
     No history across process restarts; no subscriber information or routing.
@@ -153,6 +205,35 @@ class Tests(unittest.TestCase):
             observe(node, 6, 16, events.append, clock, pause, measure)
         self.assertEqual(len(calls), 6)
 
+    def test_corroborate_warnings(self):
+        def report(domain, state="repeated_reachability_failure", **changes):
+            return dict({"domain": domain, "node_id": "lab", "generation": 9,
+                         "observed_at_ms": 1000000, "state": state,
+                         "tunnel_verified": False}, **changes)
+        a, b = report("a"), report("b")
+        def check(data, expected, domains=None):
+            value = corroborate_warnings("lab", 9, 1000000,
+                                        ["a", "b"] if domains is None else domains, data)
+            self.assertEqual(value["state"], expected)
+            self.assertIs(value["tunnel_verified"], False)
+            return value
+        self.assertEqual(check([a, b], "corroborated_reachability_warning")["failed_domains"], 2)
+        self.assertEqual(check([a, a], "watch")["failed_domains"], 1)
+        check([a, report("b", "no_warning")], "path_disagreement")
+        check([a, report("a", "no_warning")], "conflicting_evidence")
+        check([report("a", "no_warning"), report("b", "no_warning")], "no_warning_observed")
+        check([report("a", "latency_watch")], "watch")
+        check([report("a", "mixed_evidence")], "insufficient")
+        check([a, report("c")], "insufficient")
+        check([a, report("b", generation=8)], "insufficient")
+        check([a, report("b", observed_at_ms=879999)], "insufficient")
+        check([a, report("b", observed_at_ms=1000001)], "insufficient")
+        check([a, report("b", node_id="other")], "insufficient")
+        check([a, report("b", tunnel_verified=True)], "insufficient")
+        check([a, b], "insufficient", ["a", "a"])
+        check([], "insufficient")
+        check([a] * 65, "insufficient")
+
     def test_parser(self):
         self.assertEqual(parse_node("one=localhost:443"), ("one","localhost",443))
         for value in ("bad", "one=host:0", "one=host:65536"):
@@ -189,11 +270,26 @@ def main():
     parser.add_argument("--warning-history", action="store_true",
                         help="read one authorized node's monotonic samples JSON array from stdin; no network I/O")
     parser.add_argument("--now-ms", type=int, help="current time in the same monotonic time base")
+    parser.add_argument("--correlate-warnings", action="store_true", help="evaluate authenticated monitor reports supplied as a JSON object on stdin; no network I/O")
     parser.add_argument("--observe-count", type=int, help="finite monitoring session: 6–12 samples, one authorized node, approximately one minute apart")
     args = parser.parse_args()
     if args.self_test:
         result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests))
         return 0 if result.wasSuccessful() else 1
+    if args.correlate_warnings:
+        if args.node or args.warning_history or args.now_ms is not None or args.observe_count is not None:
+            parser.error("--correlate-warnings cannot be combined with probe/history options")
+        raw = sys.stdin.read(65537)
+        if len(raw) > 65536:
+            parser.error("report input exceeds limit")
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict) or set(data) != {"node_id", "generation", "now_ms", "trusted_domains", "reports"}:
+                raise ValueError("invalid input")
+        except (ValueError, RecursionError):
+            parser.error("invalid report JSON")
+        print(json.dumps(corroborate_warnings(**data)))
+        return 0
     if args.warning_history:
         if args.node or args.now_ms is None or args.observe_count is not None:
             parser.error("--warning-history requires --now-ms and no --node")
