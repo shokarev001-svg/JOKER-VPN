@@ -32,15 +32,23 @@ class ShieldServiceDestroyRestartTest {
         assertNull(VpnService.prepare(context))
         assertTrue(MmkvManager.encodeSettings(AppConfig.PREF_LOGLEVEL, "info"))
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        fun running() = manager.getRunningServices(Int.MAX_VALUE).any {
+        fun serviceInfo() = manager.getRunningServices(Int.MAX_VALUE).firstOrNull {
             it.service.packageName == context.packageName &&
                 it.service.className == CoreVpnService::class.java.name
+        }
+        fun running() = serviceInfo() != null
+        // Fixed state fields only, never service intents, profile details or destinations.
+        fun snapshot(stage: String) {
+            val info = serviceInfo()
+            android.util.Log.i(context.packageName,
+                "SHIELD_DESTROY_LAB stage=$stage present=${info != null} started=${info?.started == true} foreground=${info?.foreground == true} clients=${info?.clientCount ?: 0}")
         }
         fun awaitState(expected: Boolean) {
             val deadline = SystemClock.elapsedRealtime() + 15000
             while (running() != expected && SystemClock.elapsedRealtime() < deadline) {
                 SystemClock.sleep(200)
             }
+            if (running() != expected) snapshot("AWAIT_TIMEOUT")
             assertEquals(expected, running())
         }
         assertFalse(running())
@@ -70,7 +78,9 @@ class ShieldServiceDestroyRestartTest {
                     scenario.onActivity { activity ->
                         if (cycle == 0) {
                             // Stop the Android service directly, not via the usual app stop broadcast.
+                            snapshot("BEFORE_DIRECT_STOP")
                             assertTrue(activity.stopService(Intent(activity, CoreVpnService::class.java)))
+                            snapshot("DIRECT_STOP_RETURNED")
                         } else {
                             LauncherManager.stopService(activity)
                         }
@@ -81,6 +91,7 @@ class ShieldServiceDestroyRestartTest {
                     assertEquals(guid, MmkvManager.getSelectServer())
                 }
             } finally {
+                snapshot("BEFORE_FINALLY_STOP")
                 scenario.onActivity { LauncherManager.stopService(it) }
                 awaitState(false)
                 scenario.close()
