@@ -82,6 +82,29 @@ def early_warning(samples, now_ms):
         return result("latency_watch")
     return result("no_warning")
 
+def observe(node, count, timeout, emit, clock=time.monotonic, pause=time.sleep, measure=probe):
+    """Finite, read-only monitoring session for one authorized endpoint.
+    No history across process restarts; no subscriber information or routing.
+    """
+    if type(count) is not int or not 6 <= count <= 12 or not 0.5 <= timeout <= 15:
+        raise ValueError("invalid observation budget")
+    history = []
+    start = clock()
+    for i in range(count):
+        due = start + i * 60
+        remaining = due - clock()
+        if remaining > 0:
+            pause(remaining)
+        measurement = measure(node, timeout)
+        now_ms = int(clock() * 1000)
+        history.append({"at_ms": now_ms, "state": measurement["state"],
+                        "elapsed_ms": measurement["elapsed_ms"]})
+        emit({"node_id": node[0], "sample": i + 1,
+              "observation": history[-1].copy(),
+              "warning": early_warning(history, now_ms)})
+    return len(history)
+
+
 class Tests(unittest.TestCase):
     def test_early_warning(self):
         def samples(delays, states=None):
@@ -101,6 +124,34 @@ class Tests(unittest.TestCase):
         check(normal[::-1], "insufficient")
         check([dict(s, elapsed_ms=-1) for s in normal], "insufficient")
         check([dict(s, state=[]) for s in normal], "insufficient")
+
+    def test_observe_finite_history(self):
+        time_value = [1000.0]
+        events = []
+        calls = []
+        def clock():
+            return time_value[0]
+        def pause(seconds):
+            self.assertGreaterEqual(seconds, 0)
+            time_value[0] += seconds
+        def measure(node, timeout):
+            calls.append((node, timeout))
+            time_value[0] += 0.1
+            return {"state": "tcp_reachable", "elapsed_ms": 100 if len(calls) <= 3 else 350}
+        node = ("lab", "localhost", 443)
+        self.assertEqual(observe(node, 6, 1, events.append, clock, pause, measure), 6)
+        self.assertEqual(calls, [(node, 1)] * 6)
+        self.assertEqual([x["warning"]["state"] for x in events],
+                         ["insufficient"] * 5 + ["latency_watch"])
+        self.assertEqual([x["sample"] for x in events], list(range(1, 7)))
+        self.assertTrue(all(not x["warning"]["tunnel_verified"] for x in events))
+        self.assertNotIn("localhost", json.dumps(events))
+        for count in (0, 5, 13, True):
+            with self.assertRaises(ValueError):
+                observe(node, count, 1, events.append, clock, pause, measure)
+        with self.assertRaises(ValueError):
+            observe(node, 6, 16, events.append, clock, pause, measure)
+        self.assertEqual(len(calls), 6)
 
     def test_parser(self):
         self.assertEqual(parse_node("one=localhost:443"), ("one","localhost",443))
@@ -138,12 +189,13 @@ def main():
     parser.add_argument("--warning-history", action="store_true",
                         help="read one authorized node's monotonic samples JSON array from stdin; no network I/O")
     parser.add_argument("--now-ms", type=int, help="current time in the same monotonic time base")
+    parser.add_argument("--observe-count", type=int, help="finite monitoring session: 6–12 samples, one authorized node, approximately one minute apart")
     args = parser.parse_args()
     if args.self_test:
         result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests))
         return 0 if result.wasSuccessful() else 1
     if args.warning_history:
-        if args.node or args.now_ms is None:
+        if args.node or args.now_ms is None or args.observe_count is not None:
             parser.error("--warning-history requires --now-ms and no --node")
         raw = sys.stdin.read(32769)
         if len(raw) > 32768:
@@ -160,6 +212,12 @@ def main():
         parser.error("provide 1–16 nodes and timeout 0.5–15 seconds")
     if len({n[0] for n in args.node}) != len(args.node):
         parser.error("node identifiers must be unique")
+    if args.observe_count is not None:
+        if len(args.node) != 1 or not 6 <= args.observe_count <= 12:
+            parser.error("--observe-count requires exactly one authorized node and 6–12 samples")
+        observe(args.node[0], args.observe_count, args.timeout,
+                lambda event: print(json.dumps(event), flush=True))
+        return 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
         results = list(executor.map(lambda n: probe(n, args.timeout), args.node))
     print(json.dumps({"time_utc": datetime.now(timezone.utc).isoformat(),
