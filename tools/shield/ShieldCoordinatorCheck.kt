@@ -61,5 +61,35 @@ fun main() {
     for (n in 0..5) {
         verify(base.copy(failures = n, safety = safe.copy(userWantsVpn = false)), ShieldCoordinator.Action.STOPPED)
     }
+    // Diagnostic bridge: decisions remain advisory and require independently
+    // authenticated evidence from the caller.
+    val unreachable = AdaptiveEvidence.Health.UNREACHABLE
+    val verified = AdaptiveEvidence.Health.TUNNEL_VERIFIED
+    val down = AdaptiveEvidence.Input("a", 9, 1000, true, true, unreachable,
+        listOf("lab_a", "lab_b").map {
+            AdaptiveEvidence.Observation(it, "a", 9, 1000, unreachable)
+        }, localObservedAtMs = 1000)
+    val recovery = base.copy(nodes = listOf(good.copy(health = NodeSelectionPolicy.Health.FAILED), candidate))
+    fun diagnosed(i: ShieldCoordinator.Input, d: AdaptiveEvidence.Input, action: ShieldCoordinator.Action,
+                  generation: Long = 9) {
+        check(ShieldCoordinator.decideWithDiagnosis(i, d, generation).action == action)
+        checks++
+    }
+    diagnosed(recovery, down, ShieldCoordinator.Action.VERIFY_CANDIDATE)
+    check(ShieldCoordinator.decideWithDiagnosis(recovery, down, 9).nodeId == "b")
+    diagnosed(recovery, down.copy(localObservedAtMs = null), ShieldCoordinator.Action.RECHECK)
+    diagnosed(recovery, down.copy(observations = emptyList()), ShieldCoordinator.Action.RECHECK)
+    diagnosed(recovery, down.copy(observations = down.observations.map { it.copy(health = verified) }), ShieldCoordinator.Action.RECHECK)
+    diagnosed(recovery, down.copy(local = AdaptiveEvidence.Health.AUTH_REJECTED), ShieldCoordinator.Action.HOLD_UNSAFE)
+    diagnosed(recovery, down, ShieldCoordinator.Action.RECHECK, generation = 10)
+    diagnosed(recovery, down.copy(node = "b"), ShieldCoordinator.Action.RECHECK)
+    diagnosed(recovery, down.copy(nowMs = 1001), ShieldCoordinator.Action.RECHECK)
+    diagnosed(recovery.copy(failures = 5), down, ShieldCoordinator.Action.RETRIES_EXHAUSTED)
+    diagnosed(recovery.copy(safety = safe.copy(userWantsVpn = false)), down, ShieldCoordinator.Action.STOPPED)
+    diagnosed(recovery.copy(safety = safe.copy(osLockdownConfirmed = false)), down, ShieldCoordinator.Action.REQUIRE_LOCKDOWN)
+    diagnosed(recovery.copy(safety = safe.copy(networkAvailable = false)), down, ShieldCoordinator.Action.WAIT_NETWORK)
+    diagnosed(recovery.copy(safety = safe.copy(dns = TrafficSafetyPolicy.Evidence.FAIL)), down, ShieldCoordinator.Action.HOLD_UNSAFE)
+    diagnosed(base, down, ShieldCoordinator.Action.RECHECK)
+    diagnosed(base, down.copy(local = verified, observations = emptyList()), ShieldCoordinator.Action.PROTECTED)
     println("ShieldCoordinator: $checks scenarios passed")
 }
