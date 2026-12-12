@@ -2,7 +2,7 @@ name: Shield native Android candidate loopback lab
 on:
   push:
     branches:
-      - shield/android-candidate-evidence-lab
+      - shield/android-candidate-native-log-lab
     paths:
       - 'V2rayNG/**'
       - '.github/workflows/joker-shield-android-candidate-lab.yml'
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/shield/android-candidate-evidence-lab'
+    if: github.ref == 'refs/heads/shield/android-candidate-native-log-lab'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -89,7 +89,7 @@ jobs:
       env:
         JOKER_ACTIVATION_URL: ""
         JOKER_SUPPORT_ENABLED: "false"
-        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-candidate-evidence-lab' }}
+        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-candidate-native-log-lab' }}
       run: |
         set -eu
         python3 - <<'PY'
@@ -133,7 +133,7 @@ jobs:
         done
         exit 1
     - name: Run Android security and invalid profile recovery instrumentation
-      if: github.ref == 'refs/heads/shield/android-candidate-evidence-lab'
+      if: github.ref == 'refs/heads/shield/android-candidate-native-log-lab'
       shell: bash
       run: |
         set -euo pipefail
