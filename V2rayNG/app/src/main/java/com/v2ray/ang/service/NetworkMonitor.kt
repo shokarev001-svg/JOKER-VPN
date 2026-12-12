@@ -27,6 +27,7 @@ class NetworkMonitor(
     private val connectivity: ConnectivityManager,
     private val onUnderlyingNetworksChanged: (Array<Network>?) -> Unit,
     private val onHandover: () -> Unit,
+    private val onTopologyChanged: (Boolean) -> Unit = {},
 ) {
     private companion object {
         const val HANDOVER_DEBOUNCE_MS = 1000L
@@ -56,7 +57,9 @@ class NetworkMonitor(
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             if (!registered) return
+            val changed = !upstream.isCurrent(network)
             val reconnect = upstream.available(network)
+            if (changed) onTopologyChanged(true)
             onUnderlyingNetworksChanged(arrayOf(network))
             if (reconnect) scheduleHandover(network)
         }
@@ -69,6 +72,7 @@ class NetworkMonitor(
 
         override fun onLost(network: Network) {
             if (!registered || !upstream.lost(network)) return
+            onTopologyChanged(false)
             handoverJob?.cancel()
             handoverJob = null
             onUnderlyingNetworksChanged(null)
@@ -108,43 +112,18 @@ class NetworkMonitor(
     }
 
     private fun scheduleHandover(network: Network) {
+        val ticket = upstream.ticket(network) ?: return
         LogUtil.i(AppConfig.TAG, "NetworkMonitor: Upstream is now $network")
         handoverJob?.cancel()
         handoverJob = CoroutineScope(Dispatchers.IO).launch {
             try {
                 delay(HANDOVER_DEBOUNCE_MS)
-                if (registered && upstream.isCurrent(network)) onHandover()
+                if (registered && upstream.isCurrent(network, ticket)) onHandover()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "NetworkMonitor: Failed to handle upstream change", e)
             }
         }
-    }
-}
-
-/** Tracks the current upstream without retaining a lost network as active. */
-internal class UpstreamTracker<T : Any> {
-    private var current: T? = null
-    private var seen = false
-
-    @Synchronized fun available(network: T): Boolean {
-        val reconnect = seen && current != network
-        current = network
-        seen = true
-        return reconnect
-    }
-
-    @Synchronized fun lost(network: T): Boolean {
-        if (current != network) return false
-        current = null
-        return true
-    }
-
-    @Synchronized fun isCurrent(network: T): Boolean = current == network
-
-    @Synchronized fun reset() {
-        current = null
-        seen = false
     }
 }

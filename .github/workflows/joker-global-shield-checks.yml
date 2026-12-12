@@ -1,0 +1,308 @@
+name: JOKER Global Shield checks
+on:
+  push:
+    branches:
+      - feature/joker-global-resilience-v1
+    paths:
+      - 'tools/joker_global_shield_probe.py'
+      - 'tools/shield/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/NetworkMonitor.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/UpstreamTracker.kt'
+      - 'V2rayNG/app/src/main/AndroidManifest.xml'
+      - '.github/workflows/joker-global-shield-checks.yml'
+  pull_request:
+    paths:
+      - 'tools/joker_global_shield_probe.py'
+      - 'tools/shield/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/NetworkMonitor.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/service/UpstreamTracker.kt'
+      - 'V2rayNG/app/src/main/AndroidManifest.xml'
+      - '.github/workflows/joker-global-shield-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile and run isolated unit tests
+        run: |
+          python3 -m py_compile tools/joker_global_shield_probe.py
+          python3 tools/joker_global_shield_probe.py --self-test
+      - name: Reject malformed inputs
+        shell: bash
+        run: |
+          set -eu
+          for arg in 'bad' 'node=localhost:0' 'node=localhost:65536'; do
+            if python3 tools/joker_global_shield_probe.py --node "$arg"; then
+              echo "Invalid input accepted"
+              exit 1
+            fi
+          done
+          if python3 tools/joker_global_shield_probe.py --node one=localhost:443 --node one=localhost:443; then
+            echo "Duplicate node ID accepted"
+            exit 1
+          fi
+          if python3 tools/joker_global_shield_probe.py --node one=localhost:443 --timeout nan; then
+            echo "Invalid timeout accepted"
+            exit 1
+          fi
+      - name: Verify signed configuration policy
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          javac --release 8 -d "$out" V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/SignedConfigVerifier.java V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ConfigEnvelopeRecord.java V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/SignedReserveRoster.java tools/shield/SignedConfigVerifierCheck.java
+          java -cp "$out" com.v2ray.ang.joker.shield.SignedConfigVerifierCheck
+      - name: Verify connection recovery policy
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/RecoveryPolicy.kt tools/shield/RecoveryPolicyCheck.kt -include-runtime -d "$out/recovery.jar"
+          java -jar "$out/recovery.jar"
+      - name: Verify authorized node selection policy
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/NodeSelectionPolicy.kt tools/shield/NodeSelectionPolicyCheck.kt -include-runtime -d "$out/nodes.jar"
+          java -jar "$out/nodes.jar"
+      - name: Verify traffic privacy evidence policy
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/TrafficSafetyPolicy.kt tools/shield/TrafficSafetyPolicyCheck.kt -include-runtime -d "$out/privacy.jar"
+          java -jar "$out/privacy.jar"
+      - name: Test API admission guard
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_api_admission_guard.py' -v
+      - name: Test backup integrity gate
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_backup_integrity.py' -v
+      - name: Verify coordinated shield decisions
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          src=V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield
+          javac --release 8 -d "$out" "$src/SignedConfigVerifier.java" "$src/ConfigEnvelopeRecord.java" "$src/SignedReserveRoster.java"
+          kotlinc -classpath "$out" "$src/RecoveryPolicy.kt" "$src/NodeSelectionPolicy.kt" "$src/TrafficSafetyPolicy.kt" "$src/AdaptiveEvidence.kt" "$src/ShieldCoordinator.kt" "$src/RecoveryAttemptGate.kt" "$src/SignedRecoveryAdmission.kt" "$src/RecoveryDecisionBridge.kt" tools/shield/ShieldCoordinatorCheck.kt -include-runtime -d "$out/coordinator.jar"
+          java -cp "$out/coordinator.jar:$out" com.v2ray.ang.joker.shield.ShieldCoordinatorCheckKt
+      - name: Verify observe-only VPN diagnostics
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ShieldLifecycleObserver.kt tools/shield/ShieldLifecycleObserverCheck.kt -include-runtime -d "$out/lifecycle.jar"
+          java -jar "$out/lifecycle.jar"
+      - name: Verify native transport readiness diagnostics
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/TransportReadiness.kt tools/shield/TransportReadinessCheck.kt -include-runtime -d "$out/transports.jar"
+          java -jar "$out/transports.jar"
+      - name: Verify upstream handover generations
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/service/UpstreamTracker.kt tools/shield/UpstreamTrackerCheck.kt -include-runtime -d "$out/upstream.jar"
+          java -jar "$out/upstream.jar"
+      - name: Verify device acceptance record completeness gate
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_device_evidence_gate.py' -v
+      - name: Verify adaptive fault evidence classification
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/AdaptiveEvidence.kt tools/shield/AdaptiveEvidenceCheck.kt -include-runtime -d "$out/adaptive.jar"
+          java -jar "$out/adaptive.jar"
+      - name: Verify AI CORE advisory capacity baseline
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/CapacityAdvisor.kt tools/shield/CapacityAdvisorCheck.kt -include-runtime -d "$out/capacity.jar"
+          java -jar "$out/capacity.jar"
+      - name: Verify bounded configuration record framing
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          javac --release 8 -d "$out" V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ConfigEnvelopeRecord.java tools/shield/ConfigEnvelopeRecordCheck.java
+          java -cp "$out" com.v2ray.ang.joker.shield.ConfigEnvelopeRecordCheck
+      - name: Verify AI CORE forecast quality evaluation
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ForecastQuality.kt tools/shield/ForecastQualityCheck.kt -include-runtime -d "$out/quality.jar"
+          java -jar "$out/quality.jar"
+      - name: Verify actual loopback TCP reachability
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_loopback_probe.py' -v
+      - name: Verify native Xray laboratory fixtures (not native execution)
+        run: |
+          python3 tools/shield/xray_loopback_lab.py --self-test
+      - name: Verify native mutation admission policy
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/NativeOperationGate.kt tools/shield/NativeOperationGateCheck.kt -include-runtime -d "$out/native-gate.jar"
+          java -jar "$out/native-gate.jar"
+      - name: Check Android core diagnostic privacy
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_core_diagnostic_privacy.py' -v
+  native-xray-lab:
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'shield/native-xray-ci-lab' || github.event.pull_request.head.ref == 'shield/native-client-recovery-lab' || github.event.pull_request.head.ref == 'shield/native-recovery-negative-lab' || github.event.pull_request.head.ref == 'shield/native-stall-lab' || github.event.pull_request.head.ref == 'shield/controlled-link-impairment-lab' || github.event.pull_request.head.ref == 'shield/native-link-impairment-lab' || github.event.pull_request.head.ref == 'shield/native-repeated-outage-lab' || github.event.pull_request.head.ref == 'shield/native-resource-observation-lab') && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feature/joker-global-resilience-v1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch and verify fixed upstream laboratory release
+        shell: bash
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=v26.11.9
+          expected=b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82
+          work="$RUNNER_TEMP/joker-xray-lab"
+          mkdir -m 700 "$work"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 \
+            --header "Authorization: Bearer $GH_API_TOKEN" --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/XTLS/Xray-core/releases/tags/$version" -o "$work/release.json"
+          unset GH_API_TOKEN
+          python3 - "$work/release.json" "$version" "$expected" <<'PY'
+          import json, sys
+          path, version, expected = sys.argv[1:]
+          with open(path) as stream:
+              release = json.load(stream)
+          matches = [a for a in release["assets"] if a["name"] == "Xray-linux-64.zip"]
+          assert release["tag_name"] == version and not release["draft"]
+          assert len(matches) == 1
+          assert matches[0]["digest"] == "sha256:" + expected
+          assert matches[0]["browser_download_url"] == "https://github.com/XTLS/Xray-core/releases/download/" + version + "/Xray-linux-64.zip"
+          PY
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 \
+            "https://github.com/XTLS/Xray-core/releases/download/$version/Xray-linux-64.zip" -o "$work/xray.zip"
+          printf '%s  %s\n' "$expected" "$work/xray.zip" | sha256sum --check
+          python3 - "$work" <<'PY'
+          from pathlib import Path
+          import sys, zipfile
+          work = Path(sys.argv[1])
+          with zipfile.ZipFile(work / "xray.zip") as archive:
+              names = [entry for entry in archive.infolist() if entry.filename == "xray"]
+              assert len(names) == 1 and 0 < names[0].file_size < 100_000_000
+              (work / "xray").write_bytes(archive.read(names[0]))
+          (work / "xray").chmod(0o500)
+          PY
+          sha256sum "$work/xray" | cut -d ' ' -f 1 > "$work/binary.sha256"
+      - name: Execute native lab without external network access
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/joker-xray-lab"
+          digest="$(cat "$work/binary.sha256")"
+          # A new network namespace contains only loopback. Run the
+          # actual test as the unprivileged runner, with an empty environment.
+          # Namespace setup failure fails this test, never runs it outside.
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            # Query netlink in the current namespace, not the inherited
+            # sysfs mount, which can still expose the host interface list.
+            test "$(ip -o link show | wc -l)" -eq 1 || { echo "Lab isolation check failed"; exit 1; }
+            ip link show dev lo >/dev/null || { echo "Lab loopback missing"; exit 1; }
+            echo "Loopback-only network namespace verified"
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin \
+              timeout --kill-after=5s 90s python3 "$2" --xray "$3" --sha256 "$4"
+          ' _ "$(id -un)" "$GITHUB_WORKSPACE/tools/shield/xray_loopback_lab.py" "$work/xray" "$digest"
+
+      - name: Verify controlled TCP and UDP impairment in disposable namespace
+        if: github.event.pull_request.head.ref == 'shield/controlled-link-impairment-lab'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            ip link show dev lo >/dev/null
+            cleanup() { tc qdisc del dev lo root 2>/dev/null || true; }
+            trap cleanup EXIT
+            check_phase() {
+              runuser -u "$1" -- env -i PATH=/usr/bin:/bin \
+                timeout --kill-after=2s 10s python3 "$2" "$3"
+            }
+            check_phase "$1" "$2" baseline
+            tc qdisc replace dev lo root netem delay 40ms
+            check_phase "$1" "$2" delay
+            tc qdisc replace dev lo root netem loss 100%
+            check_phase "$1" "$2" loss
+            tc qdisc del dev lo root
+            check_phase "$1" "$2" restored
+          ' _ "$(id -un)" "$GITHUB_WORKSPACE/tools/shield/link_impairment_lab.py"
+
+      - name: Verify native Xray responses during controlled loopback impairment
+        if: github.event.pull_request.head.ref == 'shield/native-link-impairment-lab' || github.event.pull_request.head.ref == 'shield/native-repeated-outage-lab' || github.event.pull_request.head.ref == 'shield/native-resource-observation-lab'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/joker-xray-lab"
+          digest="$(cat "$work/binary.sha256")"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            ip link show dev lo >/dev/null
+            cleanup() { tc qdisc del dev lo root 2>/dev/null || true; }
+            trap cleanup EXIT
+            coproc LAB {
+              runuser -u "$1" -- env -i PATH=/usr/bin:/bin \
+                timeout --kill-after=5s 60s python3 "$2" "$3" "$4"
+            }
+            pid="$LAB_PID"
+            exec 3<&"${LAB[0]}" 4>&"${LAB[1]}"
+            index=0
+            for phase in baseline delay loss restored loss restored loss restored; do
+              index=$((index+1))
+              IFS= read -r -t 25 line <&3
+              test "$line" = "READY $index $phase" || { printf "%s\n" "$line"; exit 1; }
+              case "$phase" in
+                delay) tc qdisc replace dev lo root netem delay 40ms ;;
+                loss) tc qdisc replace dev lo root netem loss 100% ;;
+                restored) tc qdisc del dev lo root ;;
+              esac
+              printf "%s %s\n" "$index" "$phase" >&4
+              IFS= read -r -t 15 line <&3
+              printf "%s\n" "$line"
+              printf "%s\n" "$line" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r.get(\"phase\")==sys.argv[1] and r.get(\"index\")==int(sys.argv[2]) and r.get(\"result\")==\"PASS\"" "$phase" "$index"
+            done
+            IFS= read -r -t 25 line <&3
+            printf "%s\n" "$line"
+            printf "%s\n" "$line" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r.get(\"scope\")==\"native_linux_resource_observation\" and r.get(\"post_recovery_requests\")==60 and r.get(\"result\")==\"PASS\""
+            exec 4>&-
+            wait "$pid"
+          ' _ "$(id -un)" "$GITHUB_WORKSPACE/tools/shield/xray_impairment_lab.py" "$work/xray" "$digest"
