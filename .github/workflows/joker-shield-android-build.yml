@@ -270,8 +270,6 @@ jobs:
         grep -F "package: name='com.joker.vpn.shieldtest.emulator'" "$RUNNER_TEMP/shield-badging.txt"
         grep -F "native-code: 'x86_64'" "$RUNNER_TEMP/shield-badging.txt"
         package=com.joker.vpn.shieldtest.emulator
-        "$adb" install -g "$apk"
-        "$adb" shell am start -W -n "$package/com.v2ray.ang.ui.main.MainActivity"
         # Query Compose semantics directly, not the accessibility projection.
         pushd V2rayNG
         JOKER_ACTIVATION_URL="" JOKER_SUPPORT_ENABLED=false ./gradlew --no-daemon :app:assemblePlaystoreDebugAndroidTest -PABI_FILTERS=x86_64
@@ -281,7 +279,39 @@ jobs:
         test_apk="${test_apks[0]}"
         "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$test_apk" >"$RUNNER_TEMP/shield-test-badging.txt"
         grep -F "package: name='com.joker.vpn.shieldtest.emulator.test'" "$RUNNER_TEMP/shield-test-badging.txt"
-        "$adb" install -g "$test_apk"
+        # Re-read the app APK after the instrumentation build. Sign both with
+        # one disposable emulator-only key; never use the dedicated ARM64 key.
+        mapfile -t apks < <(find V2rayNG/app/build/outputs/apk/playstore/debug -type f -name '*.apk')
+        test "${#apks[@]}" -eq 1
+        apk="${apks[0]}"
+        umask 077
+        signing_dir="$(mktemp -d "$RUNNER_TEMP/shield-signing.XXXXXX")"
+        keytool -genkeypair -alias shield-emulator -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Disposable Shield Emulator" -storetype PKCS12 -keystore "$signing_dir/test.p12" -storepass emulator-only -keypass emulator-only
+        signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+        for kind in app test; do
+          input="$apk"
+          if [ "$kind" = test ]; then input="$test_apk"; fi
+          "$signer" sign --ks "$signing_dir/test.p12" --ks-key-alias shield-emulator --ks-pass pass:emulator-only --key-pass pass:emulator-only --out "$signing_dir/$kind.apk" "$input"
+          "$signer" verify --verbose --print-certs "$signing_dir/$kind.apk" >"$signing_dir/$kind.cert"
+        done
+        python3 - "$signing_dir" <<'PY'
+        import re
+        import sys
+        from pathlib import Path
+        root = Path(sys.argv[1])
+        digests = []
+        for kind in ("app", "test"):
+            report = (root / (kind + ".cert")).read_text()
+            assert re.findall(r"^\s*Number of signers:\s*(\d+)\s*$", report, re.M) == ["1"], "expected one signer"
+            matches = re.findall(r"^.*?certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\s*$", report, re.M)
+            assert len(matches) == 1, "expected one certificate digest"
+            digests.append(matches[0].lower())
+        assert digests[0] == digests[1], "emulator APK signatures do not match"
+        print("Emulator app and instrumentation certificate match")
+        PY
+        "$adb" install -g "$signing_dir/app.apk"
+        "$adb" install -g "$signing_dir/test.apk"
+        rm -rf "$signing_dir"
         timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.ui.main.ShieldFreshInstallTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-instrumentation.txt"
         grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-instrumentation.txt"
         if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-instrumentation.txt"; then exit 1; fi
