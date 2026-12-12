@@ -13,6 +13,9 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.ConnectException
+import java.net.SocketException
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -74,23 +77,29 @@ class ShieldNativeCandidateTest {
 
     private enum class Response { MATCH, CONNECT_FAILED, STATUS_MISSING, STATUS_REJECTED,
         HEADER_MISSING, LENGTH_MISMATCH, BODY_INCOMPLETE, BODY_MISMATCH, IO_FAILURE }
-    private fun request(proxy: Int, target: Int, token: String): Response {
+    private enum class Phase { CONNECT, WRITE, STATUS, HEADERS, BODY, CLOSE }
+    private fun request(stage: String, proxy: Int, target: Int, token: String): Response {
         var connected = false
+        var phase = Phase.CONNECT
         return try {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(loopback, proxy), 2000)
                 connected = true
                 socket.soTimeout = 3000
+                phase = Phase.WRITE
                 val req = "GET http://$host:$target/lab HTTP/1.1\r\nHost: $host:$target\r\nConnection: close\r\n\r\n"
                 socket.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
                 val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                phase = Phase.STATUS
                 val status = reader.readLine() ?: return Response.STATUS_MISSING
                 if (!status.startsWith("HTTP/1.1 200 ") && !status.startsWith("HTTP/1.0 200 ")) return Response.STATUS_REJECTED
+                phase = Phase.HEADERS
                 var length: Int? = null
                 repeat(32) {
                     val line = reader.readLine() ?: return Response.HEADER_MISSING
                     if (line.isEmpty()) {
                         if (length != token.length) return Response.LENGTH_MISMATCH
+                        phase = Phase.BODY
                         val buf = CharArray(token.length)
                         var pos = 0
                         while (pos < buf.size) {
@@ -99,7 +108,9 @@ class ShieldNativeCandidateTest {
                             pos += n
                         }
                         // HTTP Content-Length frames the body; EOF is not required.
-                        return if (String(buf) == token) Response.MATCH else Response.BODY_MISMATCH
+                        val result = if (String(buf) == token) Response.MATCH else Response.BODY_MISMATCH
+                        phase = Phase.CLOSE
+                        return result
                     }
                     if (line.startsWith("Content-Length:", ignoreCase = true)) {
                         if (length != null) return Response.LENGTH_MISMATCH
@@ -109,14 +120,22 @@ class ShieldNativeCandidateTest {
                 }
                 Response.HEADER_MISSING
             }
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            val category = when (e) {
+                is SocketTimeoutException -> "TIMEOUT"
+                is ConnectException -> "CONNECT_ERROR"
+                is SocketException -> "SOCKET_ERROR"
+                else -> "OTHER_IO"
+            }
+            // Fixed categories only: no exception messages, identities or addresses.
+            android.util.Log.i("SHIELD_CANDIDATE_LAB", "io stage=$stage phase=${phase.name} category=$category")
             if (connected) Response.IO_FAILURE else Response.CONNECT_FAILED
         }
     }
 
     private fun expect(stage: String, expected: Boolean, proxy: Int, target: Int,
                        primary: Canary, reserve: Canary, token: String) {
-        val result = request(proxy, target, token)
+        val result = request(stage, proxy, target, token)
         val state = "SHIELD_CANDIDATE_LAB stage=$stage result=${result.name} primaryHits=${primary.hits.get()} reserveHits=${reserve.hits.get()}"
         android.util.Log.i("SHIELD_CANDIDATE_LAB", state)
         assertEquals(state, expected, result == Response.MATCH)
@@ -159,7 +178,7 @@ class ShieldNativeCandidateTest {
                             core.startLoop(config.toString(), 0)
                             assertTrue("native controller started", core.isRunning)
                             // Separate control listener and canary: no direct fallback on candidate routes.
-                            val baseline = request(controlProxy, unused.localPort, control.token)
+                            val baseline = request("CONTROL", controlProxy, unused.localPort, control.token)
                             assertEquals("Native HTTP routing control: ${baseline.name}, hits=${control.hits.get()}", Response.MATCH, baseline)
                             assertEquals(1, control.hits.get())
                             assertEquals(0, primary.hits.get())
@@ -168,7 +187,9 @@ class ShieldNativeCandidateTest {
                             assertEquals(1, primary.hits.get())
                             assertEquals(0, reserve.hits.get())
                             expect("WRONG_ID", false, wrong, unused.localPort, primary, reserve, reserve.token)
+                            assertEquals(1, primary.hits.get())
                             assertEquals(0, reserve.hits.get())
+                            assertEquals(1, control.hits.get())
                             expect("RESERVE", true, pb, unused.localPort, primary, reserve, reserve.token)
                             assertEquals(1, primary.hits.get())
                             assertEquals(1, reserve.hits.get())
