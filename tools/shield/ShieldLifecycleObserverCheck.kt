@@ -83,5 +83,17 @@ fun main() {
     check(local.record(fresh, true, 201)); count++
     check(local.snapshot(fresh, 201).state == LocalCoreObservation.State.CORE_RESPONSE); count++
     check(local.snapshot(token, 201) == unknown); count++
+    val delivery = LocalCoreObservation()
+    val deliveryToken = delivery.capture()
+    check(!delivery.recordFresh(deliveryToken, true, 1, 30002)); count++
+    check(delivery.snapshot(deliveryToken, 30002) == unknown); count++
+    check(!delivery.recordFresh(deliveryToken, true, 10, 9)); count++
+    check(!delivery.recordFresh(deliveryToken, true, -1, 10)); count++
+    check(delivery.recordFresh(deliveryToken, true, 100, 30100)); count++
+    check(delivery.snapshot(deliveryToken, 30100).observedAtMs == 100L); count++
+    check(delivery.snapshot(deliveryToken, 30101) == unknown); count++
+    delivery.invalidate()
+    check(!delivery.recordFresh(deliveryToken, false, 30100, 30100)); count++
+    check(delivery.recordFresh(delivery.capture(), false, 30100, 30101)); count++
     println("ShieldLifecycleObserver: $count scenarios passed")
 }
