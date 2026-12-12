@@ -17,7 +17,8 @@ internal class RecoveryAttemptGate {
     class Ticket internal constructor(
         val candidate: String, val session: Long, val network: Long,
         val configuration: Long, val activeNode: String,
-        val notBeforeMs: Long, val expiresAtMs: Long
+        val notBeforeMs: Long, val expiresAtMs: Long,
+        val issuedAtMs: Long, val failures: Int
     )
     private var pending: Ticket? = null
 
@@ -39,7 +40,7 @@ internal class RecoveryAttemptGate {
         val expires = minOf(c.expiresAtMs, c.nowMs + 30_000L)
         if (due >= expires) return null
         return Ticket(candidate, c.session, c.network, c.configuration, c.activeNode,
-            due, expires).also { pending = it }
+            due, expires, c.nowMs, decision.failures).also { pending = it }
     }
 
     /** True at most once, only to permit candidate verification, never switching. */
