@@ -202,13 +202,29 @@ fun main() {
         v.profile.fill(0)
         return v.trial
     }
+    // A mutable caller set cannot change an issued ticket's exact authorization.
+    val mutableNodes = mutableSetOf("a", "b")
+    val rosterGate = RecoveryAttemptGate()
+    val rosterTicket = checkNotNull(rosterGate.issue(request, ctx.copy(authorizedNodes = mutableNodes)))
+    mutableNodes.add("c")
+    assertion(!rosterGate.consume(rosterTicket, due.copy(authorizedNodes = mutableNodes)))
+    assertion(!rosterGate.consume(rosterTicket, due))
+    val mutableTrialNodes = mutableSetOf("a", "b")
+    val mutableTicket = checkNotNull(bridge.issue(recovery, down, ctx.copy(authorizedNodes = mutableTrialNodes),
+        roster, "lab", 1000, synthetic))
+    val mutableVerification = checkNotNull(bridge.beginVerification(mutableTicket, currentRecovery,
+        currentDown, due.copy(authorizedNodes = mutableTrialNodes), roster, "lab", 1001, synthetic))
+    mutableVerification.profile.fill(0)
+    mutableTrialNodes.add("c")
+    assertion(bridge.completeVerification(mutableVerification.trial,
+        due.copy(authorizedNodes = mutableTrialNodes), "b", 2000, outcome) == staleResult)
     val goodTrial = trial()
     assertion(bridge.completeVerification(goodTrial, due.copy(nowMs = 2100), "b", 2050, outcome) == acceptedResult)
     assertion(bridge.completeVerification(goodTrial, due, "b", 2000, outcome) == staleResult)
     for (changed in listOf(due.copy(session = 2), due.copy(network = 8),
         due.copy(configuration = 10), due.copy(wantsVpn = false),
         due.copy(lockdown = false), due.copy(networkAvailable = false),
-        due.copy(authorizedNodes = setOf("a")), due.copy(nowMs = 12000))) {
+        due.copy(authorizedNodes = setOf("a")), due.copy(authorizedNodes = setOf("a", "b", "c")), due.copy(nowMs = 12000))) {
         assertion(bridge.completeVerification(trial(), changed, "b", 2000, outcome) == staleResult)
     }
     assertion(bridge.completeVerification(trial(), due, "a", 2000, outcome) == staleResult)

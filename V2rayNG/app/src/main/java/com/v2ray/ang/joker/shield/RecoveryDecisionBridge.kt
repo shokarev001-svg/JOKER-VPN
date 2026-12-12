@@ -116,6 +116,7 @@ internal class CandidateVerificationResultGate {
         c.wantsVpn && c.networkAvailable && c.lockdown &&
             c.session == t.session && c.network == t.network &&
             c.configuration == t.configuration && c.activeNode == t.activeNode &&
+            c.authorizedNodes == t.authorizedNodes &&
             t.activeNode in c.authorizedNodes && t.candidate in c.authorizedNodes &&
             c.nowMs >= t.notBeforeMs && c.nowMs < t.expiresAtMs &&
             c.nowMs < c.expiresAtMs
