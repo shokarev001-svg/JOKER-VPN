@@ -97,8 +97,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             stopSelf()
             return START_NOT_STICKY
         }
-        startService()
-        return START_STICKY
+        return if (startVpnCore()) START_STICKY else START_NOT_STICKY
     }
 
     override fun getService(): Service {
@@ -106,22 +105,28 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     override fun startService() {
+        startVpnCore()
+    }
+
+    private fun startVpnCore(): Boolean {
         if (!::mInterface.isInitialized) {
             observeShield(ShieldLifecycleObserver.Event.START_FAILED)
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Interface not initialized")
-            return
+            stopAllService()
+            return false
         }
         if (!CoreServiceManager.startCoreLoop(mInterface)) {
             observeShield(ShieldLifecycleObserver.Event.START_FAILED)
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to start core loop")
             stopAllService()
-            return
+            return false
         }
 
         observeShield(ShieldLifecycleObserver.Event.CORE_STARTED)
 
         // Start LAN sharing if enabled in settings
         RootLanSharing.startClientSharing(this)
+        return true
     }
 
     override fun stopService() {
