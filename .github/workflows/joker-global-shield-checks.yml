@@ -64,7 +64,7 @@ jobs:
         run: |
           set -eu
           out="$(mktemp -d)"
-          javac --release 8 -d "$out" V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/SignedConfigVerifier.java tools/shield/SignedConfigVerifierCheck.java
+          javac --release 8 -d "$out" V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/SignedConfigVerifier.java V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ConfigEnvelopeRecord.java V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/SignedReserveRoster.java tools/shield/SignedConfigVerifierCheck.java
           java -cp "$out" com.v2ray.ang.joker.shield.SignedConfigVerifierCheck
       - name: Verify connection recovery policy
         shell: bash
