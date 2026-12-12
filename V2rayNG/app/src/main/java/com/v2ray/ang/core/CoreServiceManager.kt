@@ -28,7 +28,7 @@ import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.joker.shield.ProbeEpoch
 import com.v2ray.ang.joker.shield.ReloadGate
 import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
-import com.v2ray.ang.joker.shield.SignedRecoveryAdmission
+import com.v2ray.ang.joker.shield.RecoveryDecisionBridge
 import com.v2ray.ang.joker.shield.TransportReadiness
 import com.v2ray.ang.service.CoreVpnService
 import com.v2ray.ang.service.DialerNativeService
@@ -65,7 +65,7 @@ object CoreServiceManager {
 
     private val lifecycleEpoch = ProbeEpoch()
     // Cancellation wiring only. No issuance or native failover is enabled.
-    private val shieldRecoveryAdmission = SignedRecoveryAdmission()
+    private val shieldRecoveryAdmission = RecoveryDecisionBridge()
     private val reloadGate = ReloadGate()
     private val isReloading: Boolean get() = reloadGate.isActive()
 
