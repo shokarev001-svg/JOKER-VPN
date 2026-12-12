@@ -78,7 +78,9 @@ class ShieldNativeCandidateTest {
     private enum class Response { MATCH, CONNECT_FAILED, STATUS_MISSING, STATUS_REJECTED,
         HEADER_MISSING, LENGTH_MISMATCH, BODY_INCOMPLETE, BODY_MISMATCH, IO_FAILURE }
     private enum class Phase { CONNECT, WRITE, STATUS, HEADERS, BODY, CLOSE }
+    private var lastIoDiagnostic = "NONE"
     private fun request(stage: String, proxy: Int, target: Int, token: String): Response {
+        lastIoDiagnostic = "NONE"
         var connected = false
         var phase = Phase.CONNECT
         return try {
@@ -128,7 +130,8 @@ class ShieldNativeCandidateTest {
                 else -> "OTHER_IO"
             }
             // Fixed categories only: no exception messages, identities or addresses.
-            android.util.Log.i("SHIELD_CANDIDATE_LAB", "io stage=$stage phase=${phase.name} category=$category")
+            lastIoDiagnostic = "phase=${phase.name} category=$category"
+            android.util.Log.i("SHIELD_CANDIDATE_LAB", "io stage=$stage $lastIoDiagnostic")
             if (connected) Response.IO_FAILURE else Response.CONNECT_FAILED
         }
     }
@@ -138,7 +141,7 @@ class ShieldNativeCandidateTest {
         val result = request(stage, proxy, target, token)
         val state = "SHIELD_CANDIDATE_LAB stage=$stage result=${result.name} primaryHits=${primary.hits.get()} reserveHits=${reserve.hits.get()}"
         android.util.Log.i("SHIELD_CANDIDATE_LAB", state)
-        assertEquals(state, expected, result == Response.MATCH)
+        assertEquals("$state diagnostic=$lastIoDiagnostic", expected, result == Response.MATCH)
     }
 
     @Test
@@ -179,7 +182,7 @@ class ShieldNativeCandidateTest {
                             assertTrue("native controller started", core.isRunning)
                             // Separate control listener and canary: no direct fallback on candidate routes.
                             val baseline = request("CONTROL", controlProxy, unused.localPort, control.token)
-                            assertEquals("Native HTTP routing control: ${baseline.name}, hits=${control.hits.get()}", Response.MATCH, baseline)
+                            assertEquals("Native HTTP routing control: ${baseline.name}, hits=${control.hits.get()}, diagnostic=$lastIoDiagnostic", Response.MATCH, baseline)
                             assertEquals(1, control.hits.get())
                             assertEquals(0, primary.hits.get())
                             assertEquals(0, reserve.hits.get())
