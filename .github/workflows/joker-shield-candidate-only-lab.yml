@@ -268,6 +268,10 @@ jobs:
         import sys
         from pathlib import Path
         log = Path(sys.argv[1]).read_text(errors="replace").lower()
+        import re
+        native_lines = sum(bool(re.search(r"\b[vdiwef]/golog\s*\(", line)) for line in log.splitlines())
+        print(f"candidate native GoLog entries: {native_lines}")
+        print(f"candidate native capture populated: {native_lines > 0}")
         for marker in ("failed to find an available destination", "failed to dial",
                        "connection refused", "context deadline exceeded", "i/o timeout",
                        "invalid user", "invalid request", "failed to read",
