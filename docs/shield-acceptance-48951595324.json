@@ -1,0 +1,143 @@
+{
+  "source_sha": "776c33fc007c1b561e4dc51273f0f1b614cf57e4",
+  "ci_run_id": 48951595324,
+  "artifact_id": 16607605788,
+  "cases": [
+    {
+      "id": "A01",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A02",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A03",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A04",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A05",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A06",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A07",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A08",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A09",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A10",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A11",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A12",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A13",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A14",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A15",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A16",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A17",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "A18",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "R01",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "R02",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "R03",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "R04",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "R05",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "R06",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T01",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T02",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T03",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T04",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T05",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T06",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T07",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T08",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T09",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T10",
+      "status": "NOT_RUN"
+    }
+  ]
+}
