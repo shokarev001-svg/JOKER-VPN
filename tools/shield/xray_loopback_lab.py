@@ -42,7 +42,8 @@ def server_config(port, user, canary):
                       "streamSettings": dict(STREAM)}],
         "outbounds": [{"protocol": "freedom", "settings": {
             "redirect": f"{HOST}:{canary}",
-            "firewall": [
+            # Xray v26.11.9 names this field finalRules (newer docs use firewall).
+            "finalRules": [
                 {"action": "allow", "network": "tcp", "ip": [HOST], "port": str(canary)},
                 {"action": "block", "delay": "0", "logLevel": "none"}
             ]}}]
@@ -212,7 +213,7 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(s["outbounds"][0]["settings"]["redirect"], HOST + ":1235")
         self.assertEqual(len(c["outbounds"]), 1)
         self.assertEqual(c["outbounds"][0]["protocol"], "vless")
-        self.assertEqual(s["outbounds"][0]["settings"]["firewall"][-1]["action"], "block")
+        self.assertEqual(s["outbounds"][0]["settings"]["finalRules"][-1]["action"], "block")
 
     def test_canary_is_local_and_distinct(self):
         with Canary() as first, Canary() as second:
