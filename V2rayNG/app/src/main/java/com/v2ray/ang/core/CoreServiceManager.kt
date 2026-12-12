@@ -423,8 +423,9 @@ object CoreServiceManager {
      */
     private fun observeShield(service: Service, event: ShieldLifecycleObserver.Event) {
         if (service !is CoreVpnService) return
+        // Read OS flags at the event, not a cached value from another session.
         // Core measurement does not establish OS routing or DNS safety.
-        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.recordDiagnostic(event, ShieldLifecycleObserver.Lockdown.UNKNOWN, android.os.SystemClock.elapsedRealtime()))
+        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.recordDiagnostic(event, service.shieldLockdownState(), android.os.SystemClock.elapsedRealtime()))
     }
 
     private fun getService(): Service? {
