@@ -194,5 +194,18 @@ class VpnDuplicateStartTests(unittest.TestCase):
             self.assertNotIn(token, guard)
         self.assertLess(startup.index("NotificationManager.ensureForeground()"), startup.index(condition))
 
+class VpnUnexpectedDestroyTests(unittest.TestCase):
+    def test_destroy_of_active_service_requests_native_cleanup_before_interface_close(self):
+        source = (SOURCE.parent.parent / "service" / "CoreVpnService.kt").read_text(encoding="utf-8")
+        destroy = source.split("override fun onDestroy()", 1)[1].split("override fun onStartCommand", 1)[0]
+        self.assertIn("if (isRunning)", destroy)
+        self.assertIn("stopAllService(isForced = false)", destroy)
+        self.assertLess(destroy.index("stopAllService(isForced = false)"), destroy.index("finally"))
+        self.assertLess(destroy.index("finally"), destroy.index("mInterface.close()"))
+        self.assertNotIn("stopSelf()", destroy)
+        cleanup = source.split("private fun stopAllService(", 1)[1].split("internal fun shieldLockdownState()", 1)[0]
+        self.assertLess(cleanup.index("isRunning = false"), cleanup.index("CoreServiceManager.stopCoreLoop()"))
+        self.assertLess(cleanup.index("CoreServiceManager.stopCoreLoop()"), cleanup.index("if (isForced)"))
+
 if __name__ == "__main__":
     unittest.main()
