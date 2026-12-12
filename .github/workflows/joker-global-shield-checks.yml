@@ -164,7 +164,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_core_diagnostic_privacy.py' -v
   native-xray-lab:
-    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'shield/native-xray-ci-lab' || github.event.pull_request.head.ref == 'shield/native-client-recovery-lab' || github.event.pull_request.head.ref == 'shield/native-recovery-negative-lab' || github.event.pull_request.head.ref == 'shield/native-stall-lab') && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feature/joker-global-resilience-v1'
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'shield/native-xray-ci-lab' || github.event.pull_request.head.ref == 'shield/native-client-recovery-lab' || github.event.pull_request.head.ref == 'shield/native-recovery-negative-lab' || github.event.pull_request.head.ref == 'shield/native-stall-lab' || github.event.pull_request.head.ref == 'shield/controlled-link-impairment-lab') && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feature/joker-global-resilience-v1'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -232,3 +232,28 @@ jobs:
             exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin \
               timeout --kill-after=5s 90s python3 "$2" --xray "$3" --sha256 "$4"
           ' _ "$(id -un)" "$GITHUB_WORKSPACE/tools/shield/xray_loopback_lab.py" "$work/xray" "$digest"
+
+      - name: Verify controlled TCP and UDP impairment in disposable namespace
+        if: github.event.pull_request.head.ref == 'shield/controlled-link-impairment-lab'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            ip link show dev lo >/dev/null
+            cleanup() { tc qdisc del dev lo root 2>/dev/null || true; }
+            trap cleanup EXIT
+            check_phase() {
+              runuser -u "$1" -- env -i PATH=/usr/bin:/bin \
+                timeout --kill-after=2s 10s python3 "$2" "$3"
+            }
+            check_phase "$1" "$2" baseline
+            tc qdisc replace dev lo root netem delay 40ms
+            check_phase "$1" "$2" delay
+            tc qdisc replace dev lo root netem loss 100%
+            check_phase "$1" "$2" loss
+            tc qdisc del dev lo root
+            check_phase "$1" "$2" restored
+          ' _ "$(id -un)" "$GITHUB_WORKSPACE/tools/shield/link_impairment_lab.py"
