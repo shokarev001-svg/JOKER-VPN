@@ -261,7 +261,8 @@ jobs:
         "$adb" shell svc data disable
         "$adb" shell input keyevent 82
         "$adb" shell wm size 1080x2400
-        "$adb" shell wm density 360
+        "$adb" shell wm density 280
+        "$adb" shell settings put system font_scale 1.0
         mapfile -t apks < <(find V2rayNG/app/build/outputs/apk/playstore/debug -type f -name '*.apk')
         test "${#apks[@]}" -eq 1
         apk="${apks[0]}"
@@ -282,9 +283,25 @@ jobs:
         own = [n for n in nodes if n.get("package") == "com.joker.vpn.shieldtest.emulator"]
         assert any(n.get("text") == "Select a config" for n in own), "fresh profile state not visible"
         checks = [n for n in own if n.get("text") == "Check connectivity"]
-        assert checks and all(n.get("enabled") == "false" for n in checks), "connection test not disabled"
+        if not checks:
+            print("Connectivity label absent from current accessibility viewport")
+            raise SystemExit(1)
+        parents = {child: parent for parent in nodes for child in parent if child.tag == "node"}
+        def disabled_control(node):
+            while node is not None and node.get("package") == "com.joker.vpn.shieldtest.emulator":
+                # Compose can expose the text separately from its Button.
+                if node.get("class") == "android.widget.Button":
+                    return node.get("enabled") == "false"
+                if node.get("clickable") == "true" and node.get("enabled") == "true":
+                    return False
+                node = parents.get(node)
+            return False
+        assert all(disabled_control(n) for n in checks), "connection button not proven disabled"
         PY
           then break; fi
+          if [ "$attempt" -lt 5 ]; then
+            "$adb" shell input swipe 540 1900 540 950 350
+          fi
           test "$attempt" -lt 5
         done
         "$adb" shell pidof "$package" >/dev/null
