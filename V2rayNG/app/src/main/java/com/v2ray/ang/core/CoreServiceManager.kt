@@ -162,12 +162,14 @@ object CoreServiceManager {
             )
             LogUtil.i(AppConfig.TAG, "GLOBAL_SHIELD transport=${readiness.family.name} security=${readiness.security.name} readiness=${readiness.state.name}")
         }
+        LogUtil.i(AppConfig.TAG, "SHIELD_START_STAGE CONFIG_BUILD")
         val result = CoreConfigManager.getV2rayConfig(service, guid)
         // Never log raw core configuration: it contains VPN credentials and routing details.
         if (!result.status) {
             error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
         }
 
+        LogUtil.i(AppConfig.TAG, "SHIELD_START_STAGE CONFIG_READY")
         currentConfig = config
         var tunFd = vpnInterface?.fd ?: 0
         val dialerMode = BrowserDialerMode.from(config.browserDialerMode)
@@ -180,13 +182,31 @@ object CoreServiceManager {
             tunFd = 0
         }
 
+        LogUtil.i(AppConfig.TAG, "SHIELD_START_STAGE NOTIFICATION")
         NotificationManager.showNotification(currentConfig)
         if (dialerAddr.isNotNullEmpty()) {
             CoreNativeManager.reconcileBrowserDialer(dialerAddr)
         }
-        coreController.startLoop(result.content, tunFd)
+        LogUtil.i(AppConfig.TAG, "SHIELD_START_STAGE NATIVE_ENTER")
+        try {
+            coreController.startLoop(result.content, tunFd)
+        } catch (e: Exception) {
+            // Fixed categories only; native exception messages can contain configuration secrets.
+            val reason = when {
+                e.message?.contains("geoip", ignoreCase = true) == true || e.message?.contains("geosite", ignoreCase = true) == true -> "GEO_ASSET"
+                e.message?.contains("address already in use", ignoreCase = true) == true -> "PORT_IN_USE"
+                e.message?.contains("permission denied", ignoreCase = true) == true -> "PERMISSION"
+                e.message?.contains("no such file", ignoreCase = true) == true -> "MISSING_FILE"
+                e is SecurityException -> "SECURITY"
+                else -> "OTHER"
+            }
+            LogUtil.w(AppConfig.TAG, "SHIELD_START_NATIVE_ERROR $reason")
+            throw e
+        }
+        LogUtil.i(AppConfig.TAG, "SHIELD_START_STAGE NATIVE_RETURN")
 
         if (!isRunning()) {
+            LogUtil.w(AppConfig.TAG, "SHIELD_START_STAGE NATIVE_NOT_RUNNING")
             error("Core failed to start")
         }
 
