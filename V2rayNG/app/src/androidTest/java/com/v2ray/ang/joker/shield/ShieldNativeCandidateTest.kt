@@ -134,39 +134,49 @@ class ShieldNativeCandidateTest {
         })
         Canary().use { primary ->
             Canary().use { reserve ->
-                listener().use { unused ->
-                    // Keep the destination bound but never accepting, so a direct path cannot return a canary.
-                    val held = List(5) { listener() }
-                    val ports = held.map { it.localPort }
-                    val (a, b, pa, pb, wrong) = ports
-                    val userA = UUID.randomUUID().toString()
-                    val userB = UUID.randomUUID().toString()
-                    val bad = UUID.randomUUID().toString()
-                    val config = obj(
-                        "log" to obj("loglevel" to "none"),
-                        "inbounds" to arr(server("sa", a, userA), server("sb", b, userB),
-                            http("pa", pa), http("pb", pb), http("wrong", wrong)),
-                        "outbounds" to arr(obj("tag" to "deny", "protocol" to "blackhole"),
-                            client("ca", a, userA), client("cb", b, userB), client("bad", b, bad),
-                            canaryOut("oa", primary.port), canaryOut("ob", reserve.port)),
-                        "routing" to obj("rules" to arr(rule("sa", "oa"), rule("sb", "ob"),
-                            rule("pa", "ca"), rule("pb", "cb"), rule("wrong", "bad"))))
-                    held.forEach { it.close() }
-                    try {
-                        core.startLoop(config.toString(), 0)
-                        assertTrue("native controller started", core.isRunning)
-                        expect("PRIMARY", true, pa, unused.localPort, primary, reserve, primary.token)
-                        assertEquals(1, primary.hits.get())
-                        assertEquals(0, reserve.hits.get())
-                        expect("WRONG_ID", false, wrong, unused.localPort, primary, reserve, reserve.token)
-                        assertEquals(0, reserve.hits.get())
-                        expect("RESERVE", true, pb, unused.localPort, primary, reserve, reserve.token)
-                        assertEquals(1, primary.hits.get())
-                        assertEquals(1, reserve.hits.get())
-                    } finally {
-                        if (core.isRunning) core.stopLoop()
+                Canary().use { control ->
+                    listener().use { unused ->
+                        // Keep the destination bound but never accepting, so a direct path cannot return a canary.
+                        val held = List(6) { listener() }
+                        val ports = held.map { it.localPort }
+                        val (a, b, pa, pb, wrong) = ports
+                        val controlProxy = ports[5]
+                        val userA = UUID.randomUUID().toString()
+                        val userB = UUID.randomUUID().toString()
+                        val bad = UUID.randomUUID().toString()
+                        val config = obj(
+                            "log" to obj("loglevel" to "none"),
+                            "inbounds" to arr(server("sa", a, userA), server("sb", b, userB),
+                                http("pa", pa), http("pb", pb), http("wrong", wrong), http("control", controlProxy)),
+                            "outbounds" to arr(obj("tag" to "deny", "protocol" to "blackhole"),
+                                client("ca", a, userA), client("cb", b, userB), client("bad", b, bad),
+                                canaryOut("oa", primary.port), canaryOut("ob", reserve.port),
+                                canaryOut("oc", control.port)),
+                            "routing" to obj("rules" to arr(rule("sa", "oa"), rule("sb", "ob"),
+                                rule("pa", "ca"), rule("pb", "cb"), rule("wrong", "bad"), rule("control", "oc"))))
+                        held.forEach { it.close() }
+                        try {
+                            core.startLoop(config.toString(), 0)
+                            assertTrue("native controller started", core.isRunning)
+                            // Separate control listener and canary: no direct fallback on candidate routes.
+                            val baseline = request(controlProxy, unused.localPort, control.token)
+                            assertEquals("Native HTTP routing control: ${baseline.name}, hits=${control.hits.get()}", Response.MATCH, baseline)
+                            assertEquals(1, control.hits.get())
+                            assertEquals(0, primary.hits.get())
+                            assertEquals(0, reserve.hits.get())
+                            expect("PRIMARY", true, pa, unused.localPort, primary, reserve, primary.token)
+                            assertEquals(1, primary.hits.get())
+                            assertEquals(0, reserve.hits.get())
+                            expect("WRONG_ID", false, wrong, unused.localPort, primary, reserve, reserve.token)
+                            assertEquals(0, reserve.hits.get())
+                            expect("RESERVE", true, pb, unused.localPort, primary, reserve, reserve.token)
+                            assertEquals(1, primary.hits.get())
+                            assertEquals(1, reserve.hits.get())
+                        } finally {
+                            if (core.isRunning) core.stopLoop()
+                        }
+                        assertFalse("native controller stopped", core.isRunning)
                     }
-                    assertFalse("native controller stopped", core.isRunning)
                 }
             }
         }
