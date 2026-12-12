@@ -153,6 +153,15 @@ class CoreVpnService : VpnService(), ServiceControl {
             return false
         }
 
+        // System starts (including always-on) must not establish a fresh TUN
+        // before a selected profile can even be decoded. Native validation
+        // still occurs later; this preflight is not a tunnel verification.
+        val selected = MmkvManager.getSelectServer()
+        if (selected.isNullOrBlank() || MmkvManager.decodeServerConfig(selected) == null) {
+            LogUtil.w(AppConfig.TAG, "StartCore-VPN: Selected profile unavailable")
+            return false
+        }
+
         if (configureVpnService() != true) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Configuration failed")
             return false
