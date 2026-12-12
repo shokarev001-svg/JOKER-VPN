@@ -194,6 +194,43 @@ jobs:
         PY
         cat shield-test-output/signing-certificate.txt
         (cd shield-test-output && sha256sum JOKER-SHIELD-TEST-arm64.apk > SHA256SUMS)
+    - name: Record verified test APK build identity
+      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1'
+      shell: bash
+      run: |
+        set -eu
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        python3 - <<'PY'
+        import hashlib
+        import json
+        import os
+        import re
+        from pathlib import Path
+        root = Path("shield-test-output")
+        apk = root / "JOKER-SHIELD-TEST-arm64.apk"
+        badging = (root / "badging.txt").read_text()
+        abi = re.findall(r"^native-code:\s*(.*?)\s*$", badging, re.M)
+        if abi != ["'arm64-v8a'"]:
+            raise SystemExit("Expected exactly the ARM64 test ABI")
+        source = os.environ["GITHUB_SHA"]
+        if not re.fullmatch(r"[0-9a-f]{40}", source):
+            raise SystemExit("Invalid source SHA")
+        with apk.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        report = {
+            "source_sha": source,
+            "ci_run_id": int(os.environ["GITHUB_RUN_ID"]),
+            "ci_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+            "package": "com.joker.vpn.shieldtest.stable",
+            "abi": "arm64-v8a",
+            "apk_sha256": digest,
+            "apk_bytes": apk.stat().st_size,
+            "scope": "isolated_test_build",
+            "physical_device_verified": False,
+            "release_approved": False,
+        }
+        (root / "build-identity.json").write_text(json.dumps(report, indent=2) + "\n")
+        PY
     - name: Store isolated test artifact
       if: github.ref == 'refs/heads/feature/joker-global-resilience-v1'
       uses: actions/upload-artifact@v7
