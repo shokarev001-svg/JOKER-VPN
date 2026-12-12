@@ -167,7 +167,20 @@ class VpnStartPreflightTests(unittest.TestCase):
         guard = startup.split("if (!setupVpnService()) {", 1)[1].split("}", 1)[0]
         for token in ("stopSelf()", "return START_NOT_STICKY", "Event.START_FAILED"):
             self.assertIn(token, guard)
-        self.assertLess(startup.index("return START_NOT_STICKY", startup.index("if (!setupVpnService())")), startup.index("startService()"))
+        self.assertLess(startup.index("return START_NOT_STICKY", startup.index("if (!setupVpnService())")), startup.index("startVpnCore()"))
+
+class VpnStartResultTests(unittest.TestCase):
+    def test_android_restart_policy_depends_on_actual_start_result(self):
+        source = (SOURCE.parent.parent / "service" / "CoreVpnService.kt").read_text(encoding="utf-8")
+        startup = source.split("override fun onStartCommand(", 1)[1].split("override fun getService()", 1)[0]
+        self.assertIn("return if (startVpnCore()) START_STICKY else START_NOT_STICKY", startup)
+        core = source.split("private fun startVpnCore(): Boolean {", 1)[1].split("override fun stopService()", 1)[0]
+        for marker in ("if (!::mInterface.isInitialized)", "if (!CoreServiceManager.startCoreLoop(mInterface))"):
+            failure = core.split(marker, 1)[1].split("}", 1)[0]
+            self.assertIn("stopAllService()", failure)
+            self.assertIn("return false", failure)
+            self.assertIn("Event.START_FAILED", failure)
+        self.assertLess(core.index("Event.CORE_STARTED"), core.index("return true"))
 
 if __name__ == "__main__":
     unittest.main()
