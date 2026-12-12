@@ -60,3 +60,53 @@ internal class RecoveryDecisionBridge {
         admission.cancel()
     }
 }
+
+
+/**
+ * Isolated candidate-verification result gate. No native calls or routing.
+ * The caller must run a genuinely authenticated candidate-only test and
+ * independently validate its provenance; this gate only checks binding and
+ * freshness. A successful result permits further review, never a VPN switch.
+ */
+internal class CandidateVerificationResultGate {
+    enum class Outcome { AUTHENTICATED_RESPONSE, NO_RESPONSE, AUTH_REJECTED, UNKNOWN }
+    enum class Result { ACCEPTED_FOR_REVIEW, REJECTED, STALE }
+    class Trial internal constructor(
+        internal val ticket: RecoveryAttemptGate.Ticket,
+        internal val startedAtMs: Long,
+        internal val deadlineMs: Long
+    )
+    private var active: Trial? = null
+
+    private fun current(t: RecoveryAttemptGate.Ticket, c: RecoveryAttemptGate.Context): Boolean =
+        c.wantsVpn && c.networkAvailable && c.lockdown &&
+            c.session == t.session && c.network == t.network &&
+            c.configuration == t.configuration && c.activeNode == t.activeNode &&
+            t.activeNode in c.authorizedNodes && t.candidate in c.authorizedNodes &&
+            c.nowMs >= t.notBeforeMs && c.nowMs < t.expiresAtMs &&
+            c.nowMs < c.expiresAtMs
+
+    /** Requires a ticket already consumed by signed admission, as enforced by caller. */
+    @Synchronized fun begin(ticket: RecoveryAttemptGate.Ticket,
+                            context: RecoveryAttemptGate.Context): Trial? {
+        if (active != null || !current(ticket, context)) return null
+        val deadline = minOf(ticket.expiresAtMs, context.expiresAtMs,
+            context.nowMs + minOf(10_000L, Long.MAX_VALUE - context.nowMs))
+        if (deadline <= context.nowMs) return null
+        return Trial(ticket, context.nowMs, deadline).also { active = it }
+    }
+
+    /** At most one completion; stale and negative outcomes are never accepted. */
+    @Synchronized fun complete(trial: Trial, context: RecoveryAttemptGate.Context,
+                               node: String, measuredAtMs: Long, outcome: Outcome): Result {
+        if (active !== trial) return Result.STALE
+        active = null
+        if (!current(trial.ticket, context) || context.nowMs >= trial.deadlineMs ||
+            measuredAtMs < trial.startedAtMs || measuredAtMs > context.nowMs ||
+            node != trial.ticket.candidate) return Result.STALE
+        return if (outcome == Outcome.AUTHENTICATED_RESPONSE) Result.ACCEPTED_FOR_REVIEW
+            else Result.REJECTED
+    }
+
+    @Synchronized fun cancel() { active = null }
+}
