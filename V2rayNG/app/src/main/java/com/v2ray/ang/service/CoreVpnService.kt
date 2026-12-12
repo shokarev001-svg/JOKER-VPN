@@ -59,17 +59,23 @@ class CoreVpnService : VpnService(), ServiceControl {
         observeShield(ShieldLifecycleObserver.Event.DESTROYED)
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service destroyed")
 
-        // Ensure VPN interface is properly closed when the service is destroyed without
-        // going through stopAllService() (e.g. when killed unexpectedly). isRunning is
-        // set to false at the start of stopAllService(), so this guard prevents a double-close.
+        // A service destruction without a preceding stop must also release
+        // native resources and invalidate pending recovery work. Normal stop
+        // already sets isRunning to false and owns interface cleanup.
         if (isRunning) {
             try {
-                if (::mInterface.isInitialized) {
-                    mInterface.close()
-                    LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed in onDestroy")
+                stopAllService(isForced = false)
+            } catch (_: Exception) {
+                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Destroy cleanup failed")
+            } finally {
+                try {
+                    if (::mInterface.isInitialized) {
+                        mInterface.close()
+                        LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed in onDestroy")
+                    }
+                } catch (_: Exception) {
+                    LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to close interface in onDestroy")
                 }
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to close interface in onDestroy", e)
             }
         }
 
