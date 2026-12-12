@@ -182,5 +182,17 @@ class VpnStartResultTests(unittest.TestCase):
             self.assertIn("Event.START_FAILED", failure)
         self.assertLess(core.index("Event.CORE_STARTED"), core.index("return true"))
 
+class VpnDuplicateStartTests(unittest.TestCase):
+    def test_running_core_returns_before_system_reset_and_interface_setup(self):
+        source = (SOURCE.parent.parent / "service" / "CoreVpnService.kt").read_text(encoding="utf-8")
+        startup = source.split("override fun onStartCommand(", 1)[1].split("override fun getService()", 1)[0]
+        condition = "if (isRunning && ::mInterface.isInitialized && CoreServiceManager.isRunning())"
+        guard = startup.split(condition, 1)[1].split("}", 1)[0]
+        self.assertIn("return START_STICKY", guard)
+        for token in ("unlockStart()", "tryLockStart()", "setupVpnService()", "startVpnCore()"):
+            self.assertLess(startup.index(condition), startup.index(token))
+            self.assertNotIn(token, guard)
+        self.assertLess(startup.index("NotificationManager.ensureForeground()"), startup.index(condition))
+
 if __name__ == "__main__":
     unittest.main()
