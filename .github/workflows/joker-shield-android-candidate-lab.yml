@@ -502,9 +502,24 @@ jobs:
         import sys
         from pathlib import Path
         log = Path(sys.argv[1]).read_text(errors="replace")
-        for state in re.findall(r"SHIELD_CANDIDATE_LAB stage=(?:PRIMARY|WRONG_ID|RESERVE) result=(?:MATCH|CONNECT_FAILED|STATUS_MISSING|STATUS_REJECTED|HEADER_MISSING|LENGTH_MISMATCH|BODY_INCOMPLETE|BODY_MISMATCH|IO_FAILURE) primaryHits=\d+ reserveHits=\d+", log):
+        for state in re.findall(r"SHIELD_CANDIDATE_LAB stage=(?:NATIVE_BASELINE|PRIMARY|WRONG_ID|RESERVE) result=(?:MATCH|CONNECT_FAILED|STATUS_MISSING|STATUS_REJECTED|HEADER_MISSING|LENGTH_MISMATCH|BODY_INCOMPLETE|BODY_MISMATCH|IO_FAILURE|CONNECT_TIMEOUT|WRITE_TIMEOUT|STATUS_TIMEOUT|HEADER_TIMEOUT|BODY_TIMEOUT) primaryHits=\d+ reserveHits=\d+", log):
             print(state)
         PY
+        # Local synthetic logs are not uploaded or printed; output fixed counters only.
+        "$adb" logcat -d -b main -s GoLog:V >"$RUNNER_TEMP/shield-candidate-native.log"
+        python3 - "$RUNNER_TEMP/shield-candidate-native.log" <<'PY'
+        import sys
+        from pathlib import Path
+        log = Path(sys.argv[1]).read_text(errors="replace").lower()
+        for marker in ("proxy/vless/outbound", "proxy/vless/inbound",
+                       "app/dispatcher", "transport/internet/tcp",
+                       "failed to find an available destination", "connection refused",
+                       "invalid user", "loopback", "context deadline exceeded",
+                       "failed to read response header", "failed to process outbound traffic"):
+            print(f"Native candidate category {marker}: {log.count(marker)}")
+        print(f"Native candidate log line count: {len(log.splitlines())}")
+        PY
+        rm -f "$RUNNER_TEMP/shield-candidate-native.log"
         test "$candidate_rc" -eq 0
         grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-native-candidate.txt"
         if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-native-candidate.txt"; then exit 1; fi
