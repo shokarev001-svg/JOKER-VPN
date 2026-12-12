@@ -63,6 +63,32 @@ class MonitorSessionGuardTests(unittest.TestCase):
         self.assertIn("onHandover = { if (monitorIsCurrent()) reloadCore() }", self.monitor)
         self.assertIn("if (monitorIsCurrent()) {\n                    probeEpoch.invalidate()", self.monitor)
 
+class RecoveryCancellationWiringTests(unittest.TestCase):
+    def test_cancel_on_new_service_and_session_start(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        setter = source.split("var serviceControl:", 1)[1].split("fun isRunning()", 1)[0]
+        self.assertIn("if (field?.get() !== value?.get()) shieldRecoveryAdmission.cancel()", setter)
+        start = source.split("fun startCoreLoop(", 1)[1].split("private fun doStartCoreLoop", 1)[0]
+        self.assertIn("lifecycleEpoch.invalidate()\n        shieldRecoveryAdmission.cancel()", start)
+
+    def test_cancel_before_stop_and_reload(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        stop = source.split("fun stopCoreLoop(): Boolean {", 1)[1].split("private fun startNetworkMonitor", 1)[0]
+        self.assertIn("lifecycleEpoch.invalidate()\n        shieldRecoveryAdmission.cancel()", stop)
+        self.assertLess(stop.index("shieldRecoveryAdmission.cancel()"), stop.index("getService() ?: return false"))
+        reload = source.split("private fun reloadCore(): Boolean {", 1)[1].split("reloadGate.release()", 1)[0]
+        self.assertIn("shieldRecoveryAdmission.cancel()\n            probeEpoch.invalidate()", reload)
+
+    def test_cancel_only_on_current_monitor_topology(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        topology = source.split("onTopologyChanged = { available ->", 1)[1].split(").also", 1)[0]
+        self.assertIn("if (monitorIsCurrent()) {\n                    probeEpoch.invalidate()\n                    shieldRecoveryAdmission.cancel()", topology)
+
+    def test_no_live_admission_or_switch_enabled(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        self.assertNotIn("shieldRecoveryAdmission.issue(", source)
+        self.assertNotIn("shieldRecoveryAdmission.consume(", source)
+
 class ReloadResultGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -28,6 +28,7 @@ import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.joker.shield.ProbeEpoch
 import com.v2ray.ang.joker.shield.ReloadGate
 import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
+import com.v2ray.ang.joker.shield.SignedRecoveryAdmission
 import com.v2ray.ang.joker.shield.TransportReadiness
 import com.v2ray.ang.service.CoreVpnService
 import com.v2ray.ang.service.DialerNativeService
@@ -63,6 +64,8 @@ object CoreServiceManager {
     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val lifecycleEpoch = ProbeEpoch()
+    // Cancellation wiring only. No issuance or native failover is enabled.
+    private val shieldRecoveryAdmission = SignedRecoveryAdmission()
     private val reloadGate = ReloadGate()
     private val isReloading: Boolean get() = reloadGate.isActive()
 
@@ -71,6 +74,7 @@ object CoreServiceManager {
 
     var serviceControl: SoftReference<ServiceControl>? = null
         set(value) {
+            if (field?.get() !== value?.get()) shieldRecoveryAdmission.cancel()
             field = value
             val service = value?.get()?.getService()
             CoreNativeManager.initCoreEnv(service)
@@ -110,6 +114,7 @@ object CoreServiceManager {
         }
 
         lifecycleEpoch.invalidate()
+        shieldRecoveryAdmission.cancel()
         try {
             doStartCoreLoop(service, vpnInterface)
             return true
@@ -213,6 +218,7 @@ object CoreServiceManager {
      */
     fun stopCoreLoop(): Boolean {
         lifecycleEpoch.invalidate()
+        shieldRecoveryAdmission.cancel()
         probeEpoch.invalidate()
         runningProfileGuid = null
         connectionTestScope.coroutineContext.cancelChildren()
@@ -275,6 +281,7 @@ object CoreServiceManager {
             onTopologyChanged = { available ->
                 if (monitorIsCurrent()) {
                     probeEpoch.invalidate()
+                    shieldRecoveryAdmission.cancel()
                     observeShield(service, if (available) ShieldLifecycleObserver.Event.NETWORK_CHANGED else ShieldLifecycleObserver.Event.NETWORK_LOST)
                 }
             },
@@ -302,6 +309,7 @@ object CoreServiceManager {
             if (!stillCurrent() || !isRunning()) return false
             val tunFd = currentVpnInterface
 
+            shieldRecoveryAdmission.cancel()
             probeEpoch.invalidate()
             connectionTestScope.coroutineContext.cancelChildren()
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_STARTED)
