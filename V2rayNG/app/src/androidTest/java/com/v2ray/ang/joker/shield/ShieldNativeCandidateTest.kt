@@ -185,7 +185,7 @@ class ShieldNativeCandidateTest {
                         val bad = UUID.randomUUID().toString()
                         val config = obj(
                             // Synthetic offline fixture only; CI emits allowlisted counts, not raw logs.
-                            "log" to obj("loglevel" to "warning"),
+                            "log" to obj("loglevel" to "info"),
                             "inbounds" to arr(server("sa", a, userA), server("sb", b, userB),
                                 http("pa", pa), http("pb", pb), http("wrong", wrong), http("control", controlProxy)),
                             "outbounds" to arr(obj("tag" to "deny", "protocol" to "blackhole"),
