@@ -4,7 +4,7 @@ on:
     branches:
       - feature/joker-global-resilience-v1
       - shield/private-diagnostics-v2
-      - shield/android-invalid-profile-recovery
+      - shield/android-combined-recovery-suite
     paths:
       - 'V2rayNG/**'
       - '.github/workflows/joker-shield-android-build.yml'
@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-invalid-profile-recovery'))
+    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-combined-recovery-suite'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -105,7 +105,7 @@ jobs:
       env:
         JOKER_ACTIVATION_URL: ""
         JOKER_SUPPORT_ENABLED: "false"
-        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-invalid-profile-recovery' }}
+        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-combined-recovery-suite' }}
       run: |
         set -eu
         python3 - <<'PY'
@@ -203,8 +203,8 @@ jobs:
         if-no-files-found: error
         retention-days: 7
 
-    - name: Run Android security and invalid profile recovery instrumentation
-      if: github.ref == 'refs/heads/shield/android-invalid-profile-recovery'
+    - name: Run combined Android security and recovery instrumentation
+      if: github.ref == 'refs/heads/shield/android-combined-recovery-suite'
       shell: bash
       run: |
         set -euo pipefail
@@ -462,7 +462,61 @@ jobs:
         if grep -Eq 'Failed to stop V2Ray loop|Failed to establish VPN interface' "$RUNNER_TEMP/shield-invalid-profile.log"; then exit 1; fi
         echo "Invalid profile rejected before corrected native core start"
         "$adb" shell am force-stop "$package"
+        "$adb" logcat -c
+        # Capture diagnostics even if instrumentation fails; preserve the failure.
+        instrument_rc=0
+        timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.joker.shield.ShieldServiceDestroyRestartTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-destroy-restart.txt" || instrument_rc=$?
+        "$adb" logcat -d -s "$package:V" >"$RUNNER_TEMP/shield-destroy-restart.log"
+        "$adb" logcat -d -s AndroidRuntime:E GoLog:V >"$RUNNER_TEMP/shield-destroy-restart-native.log"
+        # Print only fixed diagnostic categories, never complete native logs.
+        python3 - "$RUNNER_TEMP/shield-destroy-restart.log" "$RUNNER_TEMP/shield-destroy-restart-native.log" <<'PY'
+        import sys
+        from pathlib import Path
+        app, native = (Path(p).read_text(errors="replace") for p in sys.argv[1:])
+        markers = (
+            "StartCore-VPN: Service created", "StartCore-VPN: Permission not granted",
+            "StartCore-VPN: Selected profile unavailable", "Failed to establish VPN interface",
+            "StartCore-VPN: Configuration failed", "StartCore-Manager: Starting core loop",
+            "StartCore-Manager: Failed to start VPN core", "StartCore-VPN: Failed to start core loop",
+            "StartCore-Manager: Core started successfully", "StartCore-VPN: Service destroyed",
+            "StartCore-VPN: Active core start retained", "StartCore-VPN: Permission revoked",
+            "StartCore-Manager: Failed to stop V2Ray loop",
+        )
+        for marker in markers:
+            print(f"lifecycle {marker}: {app.count(marker)}")
+        for marker in ("UnsatisfiedLinkError", "SecurityException", "IllegalStateException",
+                       "FATAL EXCEPTION", "failed to load", "failed to start", "address already in use",
+                       "permission denied", "geoip.dat", "geosite.dat", "invalid UUID",
+                       "invalid config", "no such file", "network is unreachable"):
+            print(f"native category {marker}: {native.lower().count(marker.lower())}")
+        PY
+        test "$instrument_rc" -eq 0
+        grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-destroy-restart.txt"
+        if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-destroy-restart.txt"; then exit 1; fi
+        test "$(grep -Fc 'StartCore-Manager: Core started successfully' "$RUNNER_TEMP/shield-destroy-restart.log")" -eq 2
+        test "$(grep -Fc 'StartCore-VPN: Service destroyed' "$RUNNER_TEMP/shield-destroy-restart.log")" -eq 2
+        if grep -Eq 'Failed to start VPN core|Failed to stop V2Ray loop|Failed to establish VPN interface' "$RUNNER_TEMP/shield-destroy-restart.log"; then exit 1; fi
+        test "$(grep -Fc 'StartCore-VPN: VPN interface closed in onDestroy' "$RUNNER_TEMP/shield-destroy-restart.log")" -eq 1
+        if grep -Eq 'Destroy cleanup failed|Failed to close interface in onDestroy|Core already running' "$RUNNER_TEMP/shield-destroy-restart.log"; then exit 1; fi
+        python3 - "$RUNNER_TEMP/shield-destroy-restart.log" <<'PY'
+        import sys
+        import re
+        from pathlib import Path
+        lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
+        starts = [(i, line) for i, line in enumerate(lines) if "StartCore-Manager: Core started successfully" in line]
+        destroys = [(i, line) for i, line in enumerate(lines) if "StartCore-VPN: Service destroyed" in line]
+        closed = [i for i, line in enumerate(lines) if "StartCore-VPN: VPN interface closed in onDestroy" in line]
+        assert len(starts) == len(destroys) == 2 and len(closed) == 1
+        assert starts[0][0] < destroys[0][0] < closed[0] < starts[1][0] < destroys[1][0]
+        def pid(line):
+            match = re.match(r"^\d\d-\d\d\s+\S+\s+(\d+)\s+\d+\s+", line)
+            assert match, "missing threadtime process identity"
+            return match.group(1)
+        assert len({pid(line) for _, line in starts + destroys}) == 1, "daemon replacement must not mask cleanup failure"
+        print("Direct service destruction and explicit restart verified in same daemon")
+        PY
+        "$adb" shell am force-stop "$package"
         "$adb" shell cmd appops set "$package" ACTIVATE_VPN default
         "$adb" uninstall "$package.test"
         "$adb" uninstall "$package"
-        echo '{"result":"PASS","scope":"android_emulator_invalid_profile_recovery","instrumentation_cases":6,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
+        echo '{"result":"PASS","scope":"android_emulator_combined_recovery_suite","instrumentation_cases":7,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
