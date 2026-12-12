@@ -266,5 +266,44 @@ fun main() {
     val nextTrial = trial()
     assertion(complete(verification.trial, due, "b", 2000, outcome) == staleResult)
     assertion(complete(nextTrial, due, "b", 2000, outcome) == acceptedResult)
+    // Two simultaneous callbacks must not publish the same verification twice.
+    val concurrentTrial = trial()
+    val ready = java.util.concurrent.CountDownLatch(2)
+    val go = java.util.concurrent.CountDownLatch(1)
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+    try {
+        val callbacks = (1..2).map {
+            pool.submit<CandidateVerificationResultGate.Result> {
+                ready.countDown()
+                check(go.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                complete(concurrentTrial, due, "b", 2000, outcome)
+            }
+        }
+        check(ready.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        go.countDown()
+        val results = callbacks.map { it.get(5, java.util.concurrent.TimeUnit.SECONDS) }
+        assertion(results.count { it == acceptedResult } == 1)
+        assertion(results.count { it == staleResult } == 1)
+        assertion(complete(concurrentTrial, due, "b", 2000, outcome) == staleResult)
+        // Once cancel returns, a previously queued completion must remain stale.
+        val stoppedTrial = trial()
+        val waiting = java.util.concurrent.CountDownLatch(1)
+        val cancelled = java.util.concurrent.CountDownLatch(1)
+        val delayed = pool.submit<CandidateVerificationResultGate.Result> {
+            waiting.countDown()
+            check(cancelled.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            complete(stoppedTrial, due, "b", 2000, outcome)
+        }
+        check(waiting.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        bridge.cancel()
+        val restartedTrial = trial()
+        cancelled.countDown()
+        assertion(delayed.get(5, java.util.concurrent.TimeUnit.SECONDS) == staleResult)
+        assertion(complete(restartedTrial, due, "b", 2000, outcome) == acceptedResult)
+    } finally {
+        go.countDown()
+        pool.shutdownNow()
+        check(pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS))
+    }
     println("ShieldCoordinator: $checks scenarios passed")
 }
