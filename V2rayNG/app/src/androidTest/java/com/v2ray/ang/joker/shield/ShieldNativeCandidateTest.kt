@@ -52,13 +52,19 @@ class ShieldNativeCandidateTest {
         val port = socket.localPort
         val token = UUID.randomUUID().toString()
         val hits = AtomicInteger()
+        val accepts = AtomicInteger()
+        val requestLines = AtomicInteger()
+        val readTimeouts = AtomicInteger()
+        fun diagnostic(): String = "accepts=${accepts.get()} requestLines=${requestLines.get()} readTimeouts=${readTimeouts.get()} hits=${hits.get()}"
         private val worker = thread(isDaemon = true) {
             while (!socket.isClosed) {
                 try {
                     socket.accept().use { conn ->
+                        accepts.incrementAndGet()
                         conn.soTimeout = 2000
                         val reader = conn.getInputStream().bufferedReader(Charsets.US_ASCII)
                         if (reader.readLine()?.startsWith("GET ") != true) return@use
+                        requestLines.incrementAndGet()
                         repeat(32) {
                             val line = reader.readLine() ?: return@use
                             if (line.isEmpty()) {
@@ -69,6 +75,8 @@ class ShieldNativeCandidateTest {
                             }
                         }
                     }
+                } catch (_: SocketTimeoutException) {
+                    readTimeouts.incrementAndGet()
                 } catch (_: IOException) { if (socket.isClosed) break }
             }
         }
@@ -141,7 +149,16 @@ class ShieldNativeCandidateTest {
         val result = request(stage, proxy, target, token)
         val state = "SHIELD_CANDIDATE_LAB stage=$stage result=${result.name} primaryHits=${primary.hits.get()} reserveHits=${reserve.hits.get()}"
         android.util.Log.i("SHIELD_CANDIDATE_LAB", state)
-        assertEquals("$state diagnostic=$lastIoDiagnostic", expected, result == Response.MATCH)
+        assertEquals("$state diagnostic=$lastIoDiagnostic primary[${primary.diagnostic()}] reserve[${reserve.diagnostic()}]", expected, result == Response.MATCH)
+    }
+
+    /** Local TCP readiness only, not a credential or tunnel check. */
+    private fun assertListening(label: String, port: Int) {
+        try {
+            Socket().use { it.connect(InetSocketAddress(loopback, port), 1000) }
+        } catch (_: IOException) {
+            fail("Local listener unavailable: $label")
+        }
     }
 
     @Test
@@ -180,6 +197,8 @@ class ShieldNativeCandidateTest {
                         try {
                             core.startLoop(config.toString(), 0)
                             assertTrue("native controller started", core.isRunning)
+                            assertListening("PRIMARY_INBOUND", a)
+                            assertListening("RESERVE_INBOUND", b)
                             // Separate control listener and canary: no direct fallback on candidate routes.
                             val baseline = request("CONTROL", controlProxy, unused.localPort, control.token)
                             assertEquals("Native HTTP routing control: ${baseline.name}, hits=${control.hits.get()}, diagnostic=$lastIoDiagnostic", Response.MATCH, baseline)
