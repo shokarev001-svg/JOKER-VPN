@@ -151,25 +151,32 @@ class ShieldNativeCandidateTest {
                         request(reserve.port, unused.localPort, reserve.token))
                     assertTrue("Primary fixture hit count", primary.hits.compareAndSet(1, 0))
                     assertTrue("Reserve fixture hit count", reserve.hits.compareAndSet(1, 0))
-                    val held = List(5) { listener() }
+                    val held = List(6) { listener() }
                     val ports = held.map { it.localPort }
                     val (a, b, pa, pb, wrong) = ports
+                    val baseline = ports[5]
                     val userA = UUID.randomUUID().toString()
                     val userB = UUID.randomUUID().toString()
                     val bad = UUID.randomUUID().toString()
                     val config = obj(
                         "log" to obj("loglevel" to "none"),
                         "inbounds" to arr(server("sa", a, userA), server("sb", b, userB),
-                            http("pa", pa), http("pb", pb), http("wrong", wrong)),
+                            http("pa", pa), http("pb", pb), http("wrong", wrong), http("baseline", baseline)),
                         "outbounds" to arr(obj("tag" to "deny", "protocol" to "blackhole"),
                             client("ca", a, userA), client("cb", b, userB), client("bad", b, bad),
                             canaryOut("oa", primary.port), canaryOut("ob", reserve.port)),
                         "routing" to obj("rules" to arr(rule("sa", "oa"), rule("sb", "ob"),
-                            rule("pa", "ca"), rule("pb", "cb"), rule("wrong", "bad"))))
+                            rule("pa", "ca"), rule("pb", "cb"), rule("wrong", "bad"),
+                            rule("baseline", "oa"))))
                     held.forEach { it.close() }
                     try {
                         core.startLoop(config.toString(), 0)
                         assertTrue("native controller started", core.isRunning)
+                        // Isolate HTTP inbound and native routing from the VLESS round trip.
+                        // This explicit loopback-only baseline is not a fallback or a tunnel test.
+                        expect("NATIVE_BASELINE", true, baseline, unused.localPort, primary, reserve, primary.token)
+                        assertTrue("Baseline hit count", primary.hits.compareAndSet(1, 0))
+                        assertEquals(0, reserve.hits.get())
                         expect("PRIMARY", true, pa, unused.localPort, primary, reserve, primary.token)
                         assertEquals(1, primary.hits.get())
                         assertEquals(0, reserve.hits.get())
