@@ -369,15 +369,18 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
     }
 
-    private fun observeShield(event: ShieldLifecycleObserver.Event) {
-        // This diagnostic is not tunnel verification and must not affect startup.
-        val lockdown = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    // Read-only observation of OS flags; never enables lockdown or verifies routing.
+    internal fun shieldLockdownState(): ShieldLifecycleObserver.Lockdown =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ShieldLifecycleObserver.classifyLockdown(
                 runCatching { isAlwaysOn }.getOrNull(),
                 runCatching { isLockdownEnabled }.getOrNull()
             )
         } else ShieldLifecycleObserver.Lockdown.UNKNOWN
-        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.recordDiagnostic(event, lockdown, android.os.SystemClock.elapsedRealtime()))
+
+    private fun observeShield(event: ShieldLifecycleObserver.Event) {
+        // This diagnostic is not tunnel verification and must not affect startup.
+        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.recordDiagnostic(event, shieldLockdownState(), android.os.SystemClock.elapsedRealtime()))
     }
 
     fun tryLockStart(): Boolean {
