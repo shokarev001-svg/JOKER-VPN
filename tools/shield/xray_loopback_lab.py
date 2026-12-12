@@ -160,6 +160,25 @@ def request(proxy_port, target_port, canary):
         conn.close()
 
 
+def replace_lab_client(primary_server, primary_client, primary_check,
+                       start_candidate, candidate_check):
+    """Lab-only bounded process replacement after confirmed local server exit.
+    No production decision policy, unknown failure classification or Android
+    routing. Caller owns the isolated processes and synthetic credentials.
+    """
+    if primary_server.poll() is None or primary_check() is not False:
+        return None
+    stop(primary_client)
+    candidate = start_candidate()
+    accepted = False
+    try:
+        accepted = candidate_check() is True and candidate.poll() is None
+        return candidate if accepted else None
+    finally:
+        if not accepted:
+            stop(candidate)
+
+
 def run_lab(binary):
     primary_user, reserve_user, wrong_user = (str(uuid.uuid4()) for _ in range(3))
     with tempfile.TemporaryDirectory(prefix="joker-native-lab-") as tmp, \
@@ -170,10 +189,10 @@ def run_lab(binary):
         second = stack.enter_context(Canary())
         unused.bind((HOST, 0))
         target = unused.getsockname()[1]
-        a, b, ca, cb, bad, restored = allocate_ports(6)
+        a, b, ca, bad, restored = allocate_ports(5)
         primary = start(binary, directory, "primary", server_config(a, primary_user, first.port), stack)
         start(binary, directory, "reserve", server_config(b, reserve_user, second.port), stack)
-        start(binary, directory, "client_primary", client_config(ca, a, primary_user), stack)
+        primary_client = start(binary, directory, "client_primary", client_config(ca, a, primary_user), stack)
 
         def require(condition, label):
             if not condition:
@@ -189,8 +208,12 @@ def run_lab(binary):
         require(not request(bad, target, second), "wrong UUID rejected")
         require(second.count() == 0, "wrong UUID did not reach canary")
 
-        start(binary, directory, "client_reserve", client_config(cb, b, reserve_user), stack)
-        require(request(cb, target, second), "reserve response")
+        candidate = replace_lab_client(
+            primary, primary_client, lambda: request(ca, target, first),
+            lambda: start(binary, directory, "client_reserve", client_config(ca, b, reserve_user), stack),
+            lambda: request(ca, target, second))
+        require(candidate is not None, "reserve response after same-port client replacement")
+        require(primary_client.poll() is not None, "old client stopped")
         require(first.count() == 1 and second.count() == 1, "reserve route")
 
         start(binary, directory, "primary_restored", server_config(a, primary_user, first.port), stack)
@@ -199,6 +222,7 @@ def run_lab(binary):
         require(first.count() == 2 and second.count() == 1, "restored primary route")
         return {"result": "PASS", "scope": "native_process_loopback_only",
                 "android_vpn_verified": False, "automatic_switch_verified": False,
+                "lab_client_replacement_verified": True,
                 "cases": ["primary_response", "primary_unavailable",
                           "wrong_uuid_rejected", "reserve_response", "primary_restored"]}
 
@@ -229,6 +253,45 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(error.stage, "config_rejected")
         self.assertEqual(error.case, "primary")
         self.assertEqual(str(error), "native laboratory failed")
+
+    def test_lab_replacement_guard(self):
+        class Process:
+            def __init__(self, alive=True):
+                self.alive = alive
+                self.stops = 0
+
+            def poll(self):
+                return None if self.alive else 0
+
+            def terminate(self):
+                self.alive = False
+                self.stops += 1
+
+            def wait(self, timeout):
+                return 0
+
+        for exited, old_ok, new_ok, expected in (
+                (False, False, True, False),
+                (True, True, True, False),
+                (True, None, True, False),
+                (True, False, False, False),
+                (True, False, None, False),
+                (True, False, True, True)):
+            primary = Process(alive=not exited)
+            client = Process()
+            reserve = Process()
+            calls = []
+            def start_candidate():
+                self.assertFalse(client.alive)
+                calls.append("start")
+                return reserve
+            result = replace_lab_client(primary, client, lambda: old_ok,
+                                        start_candidate, lambda: new_ok)
+            self.assertEqual(result is reserve, expected)
+            attempted = exited and old_ok is False
+            self.assertEqual(calls, ["start"] if attempted else [])
+            self.assertEqual(client.stops, int(attempted))
+            self.assertEqual(reserve.stops, int(attempted and not expected))
 
     def test_port_allocation(self):
         ports = allocate_ports(6)
