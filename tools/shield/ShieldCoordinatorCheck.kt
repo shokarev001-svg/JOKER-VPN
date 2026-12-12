@@ -91,5 +91,39 @@ fun main() {
     diagnosed(recovery.copy(safety = safe.copy(dns = TrafficSafetyPolicy.Evidence.FAIL)), down, ShieldCoordinator.Action.HOLD_UNSAFE)
     diagnosed(base, down, ShieldCoordinator.Action.RECHECK)
     diagnosed(base, down.copy(local = verified, observations = emptyList()), ShieldCoordinator.Action.PROTECTED)
+    val gate = RecoveryAttemptGate()
+    val ctx = RecoveryAttemptGate.Context(1, 7, 9, "a", setOf("a", "b"), 60_000, 1000, true, true, true)
+    val request = ShieldCoordinator.Decision(ShieldCoordinator.Action.VERIFY_CANDIDATE, "b", 1000, 1)
+    fun ticket() = checkNotNull(gate.issue(request, ctx))
+    fun assertion(value: Boolean) { check(value); checks++ }
+    val first = ticket()
+    assertion(gate.issue(request, ctx) == null)
+    assertion(!gate.consume(first, ctx))
+    assertion(gate.consume(first, ctx.copy(nowMs = 2000)))
+    assertion(!gate.consume(first, ctx.copy(nowMs = 2000)))
+    for (changed in listOf(
+        ctx.copy(session = 2), ctx.copy(network = 8), ctx.copy(configuration = 10),
+        ctx.copy(activeNode = "b"), ctx.copy(authorizedNodes = setOf("a", "c")),
+        ctx.copy(wantsVpn = false), ctx.copy(networkAvailable = false), ctx.copy(lockdown = false),
+        ctx.copy(expiresAtMs = 2000)
+    )) {
+        val t = ticket()
+        assertion(!gate.consume(t, changed.copy(nowMs = 2000)))
+        assertion(!gate.consume(t, ctx.copy(nowMs = 2000)))
+    }
+    val expired = ticket()
+    assertion(!gate.consume(expired, ctx.copy(nowMs = 31000)))
+    val cancelled = ticket()
+    gate.cancel()
+    assertion(!gate.consume(cancelled, ctx.copy(nowMs = 2000)))
+    assertion(gate.issue(request.copy(nodeId = "a"), ctx) == null)
+    assertion(gate.issue(request.copy(nodeId = "c"), ctx) == null)
+    assertion(gate.issue(request, ctx.copy(expiresAtMs = 2000)) == null)
+    assertion(gate.issue(request.copy(delayMs = 0), ctx) == null)
+    assertion(gate.issue(request.copy(failures = 0), ctx) == null)
+    assertion(gate.issue(request.copy(action = ShieldCoordinator.Action.RECHECK), ctx) == null)
+    val current = ticket()
+    assertion(!gate.consume(cancelled, ctx.copy(nowMs = 2000)))
+    assertion(gate.consume(current, ctx.copy(nowMs = 2000)))
     println("ShieldCoordinator: $checks scenarios passed")
 }
