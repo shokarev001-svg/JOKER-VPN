@@ -39,11 +39,13 @@ def run(binary):
                        server_config(server_port, user, canary.port), stack)
         client = start(binary, directory, "impairment_client",
                        client_config(client_port, server_port, user), stack)
-        for phase in ("baseline", "delay", "loss", "restored"):
+        phases = ("baseline", "delay") + ("loss", "restored") * 3
+        for index, phase in enumerate(phases, 1):
             # Strict, ordered handshake: only the external namespace
             # supervisor can apply impairment; this process is unprivileged.
-            print("READY " + phase, flush=True)
-            require(sys.stdin.readline().strip() == phase, "phase handshake")
+            marker = f"{index} {phase}"
+            print("READY " + marker, flush=True)
+            require(sys.stdin.readline().strip() == marker, "phase handshake")
             before = canary.count()
             begin = time.monotonic()
             ok = request(client_port, target, canary)
@@ -55,11 +57,12 @@ def run(binary):
                 require(ok and canary.count() > before, "fresh native response")
             if phase == "delay":
                 require(elapsed >= 60, "observable delay")
-            print(json.dumps({"phase": phase, "result": "PASS",
+            print(json.dumps({"phase": phase, "index": index, "result": "PASS",
                               "response": ok, "elapsed_ms": elapsed,
                               "same_processes": True,
                               "scope": "native_vless_tcp_loopback",
                               "android_vpn_verified": False}), flush=True)
+        require(canary.count() == 5, "exact successful request count")
 
 
 def main():
