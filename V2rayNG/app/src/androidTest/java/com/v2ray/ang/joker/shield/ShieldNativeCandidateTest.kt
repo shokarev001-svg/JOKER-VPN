@@ -42,8 +42,13 @@ class ShieldNativeCandidateTest {
         "tag" to tag, "protocol" to "vless", "settings" to obj(
             "address" to host, "port" to port, "id" to id, "encryption" to "none"),
         "streamSettings" to stream())
+    // The pinned Xray version defaults to blocking private destinations for VLESS.
+    // Permit only this synthetic loopback receiver; never use this rule in a real profile.
     private fun canaryOut(tag: String, port: Int) = obj("tag" to tag, "protocol" to "freedom",
-        "settings" to obj("redirect" to "$host:$port"))
+        "settings" to obj("redirect" to "$host:$port",
+            "finalRules" to arr(obj("action" to "allow", "network" to "tcp",
+                "ip" to arr(host), "port" to port.toString()),
+                obj("action" to "block"))))
 
     private inner class Canary : AutoCloseable {
         private val socket = listener()
