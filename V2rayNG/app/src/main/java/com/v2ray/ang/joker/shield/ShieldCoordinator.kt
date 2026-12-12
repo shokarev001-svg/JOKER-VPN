@@ -24,6 +24,43 @@ object ShieldCoordinator {
         val failures: Int = 0
     )
 
+    /**
+     * Experimental decision bridge, not a runtime switch. Caller must bind
+     * authorized nodes, local measurements and monitor identities to this
+     * session, network and configuration. No external I/O or routing.
+     */
+    internal fun decideWithDiagnosis(
+        input: Input,
+        diagnostic: AdaptiveEvidence.Input,
+        configurationGeneration: Long
+    ): Decision {
+        val base = decide(input)
+        fun hold(action: Action) = Decision(action, failures = input.failures)
+        when (base.action) {
+            Action.STOPPED, Action.REQUIRE_LOCKDOWN, Action.HOLD_UNSAFE, Action.WAIT_NETWORK -> return base
+            else -> Unit
+        }
+        if (configurationGeneration <= 0 ||
+            diagnostic.configuration != configurationGeneration ||
+            diagnostic.node != input.currentId ||
+            diagnostic.nowMs != input.safety.nowMs ||
+            diagnostic.wantsVpn != input.safety.userWantsVpn ||
+            diagnostic.networkAvailable != input.safety.networkAvailable)
+            return hold(Action.RECHECK)
+        return when (AdaptiveEvidence.classify(diagnostic).state) {
+            AdaptiveEvidence.State.AUTH_FAILURE -> hold(Action.HOLD_UNSAFE)
+            AdaptiveEvidence.State.HEALTHY_LOCAL ->
+                if (base.action == Action.PROTECTED) base else hold(Action.RECHECK)
+            AdaptiveEvidence.State.CORROBORATED_UNREACHABLE -> when (base.action) {
+                Action.VERIFY_CANDIDATE ->
+                    if (base.nodeId != null && base.nodeId != input.currentId) base else hold(Action.RECHECK)
+                Action.WAIT_NODE, Action.RETRIES_EXHAUSTED -> base
+                else -> hold(Action.RECHECK)
+            }
+            else -> hold(Action.RECHECK)
+        }
+    }
+
     fun decide(input: Input): Decision {
         require(input.failures in 0..5)
         require(input.jitterMs in 0..500)
