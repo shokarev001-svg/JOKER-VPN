@@ -7,6 +7,10 @@ package com.v2ray.ang.joker.shield
  */
 internal class RecoveryDecisionBridge {
     private val admission = SignedRecoveryAdmission()
+    private val results = CandidateVerificationResultGate()
+    private var activeTrial: CandidateVerificationResultGate.Trial? = null
+
+    class Verification internal constructor(val trial: CandidateVerificationResultGate.Trial, val profile: ByteArray)
     private var pending: RecoveryAttemptGate.Ticket? = null
 
     private fun decision(
@@ -32,13 +36,13 @@ internal class RecoveryDecisionBridge {
         context: RecoveryAttemptGate.Context, roster: SignedReserveRoster,
         scope: String, trustedNow: Long, profile: ByteArray
     ): RecoveryAttemptGate.Ticket? {
-        if (pending != null) return null
+        if (pending != null || activeTrial != null) return null
         val d = decision(input, diagnosis, context) ?: return null
         return admission.issue(d, context, roster, scope, trustedNow, profile)
             .also { pending = it }
     }
 
-    @Synchronized fun consume(
+    private fun consumeProfile(
         ticket: RecoveryAttemptGate.Ticket, input: ShieldCoordinator.Input,
         diagnosis: AdaptiveEvidence.Input, context: RecoveryAttemptGate.Context,
         roster: SignedReserveRoster, scope: String, trustedNow: Long, profile: ByteArray
@@ -55,9 +59,39 @@ internal class RecoveryDecisionBridge {
         return admission.consume(ticket, context, roster, scope, trustedNow, profile)
     }
 
+    /** Consume signed admission and begin a trial as one synchronized operation. */
+    @Synchronized fun beginVerification(
+        ticket: RecoveryAttemptGate.Ticket, input: ShieldCoordinator.Input,
+        diagnosis: AdaptiveEvidence.Input, context: RecoveryAttemptGate.Context,
+        roster: SignedReserveRoster, scope: String, trustedNow: Long, profile: ByteArray
+    ): Verification? {
+        if (activeTrial != null) return null
+        val bytes = consumeProfile(ticket, input, diagnosis, context, roster, scope, trustedNow, profile)
+            ?: return null
+        val trial = results.begin(ticket, context)
+        if (trial == null) {
+            bytes.fill(0)
+            return null
+        }
+        activeTrial = trial
+        // Caller owns the defensive profile copy and must clear it after use.
+        return Verification(trial, bytes)
+    }
+
+    @Synchronized fun completeVerification(
+        trial: CandidateVerificationResultGate.Trial, context: RecoveryAttemptGate.Context,
+        node: String, measuredAtMs: Long, outcome: CandidateVerificationResultGate.Outcome
+    ): CandidateVerificationResultGate.Result {
+        if (activeTrial !== trial) return CandidateVerificationResultGate.Result.STALE
+        activeTrial = null
+        return results.complete(trial, context, node, measuredAtMs, outcome)
+    }
+
     @Synchronized fun cancel() {
         pending = null
+        activeTrial = null
         admission.cancel()
+        results.cancel()
     }
 }
 
