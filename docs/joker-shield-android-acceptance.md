@@ -47,5 +47,13 @@ Record for each case: source SHA, CI run and artifact ID, Android API level, tes
 
 Run A10 only with user consent and a known recovery method for Android lockdown. Only one VPN can own the Android VPN slot at a time: separate package installation does not mean simultaneous VPN tunnels.
 
+## Lifecycle evidence distinctions
+
+For A13 and R04, keep normal app stop/restart, direct Android service stop while a client remains bound, actual service destruction, and process termination as distinct observations. A stop request or UI status alone does not establish that the native controller has stopped or the OS VPN route is gone. Record the observed service/process transition, native completion if observable, and OS VPN state; after an explicit restart, check that evidence belongs to the new session.
+
+Do not infer actual service destruction from `stopService` returning successfully. A bound service may remain alive; use an authorized test build and record that case separately. Process termination may not invoke `onDestroy`; test recovery independently, including whether the app incorrectly reports an old connection as verified. If native or OS state cannot be observed, mark that portion BLOCKED rather than PASS. Do not force-stop the production app or alter its stored profile.
+
+A loopback-only native routing test is not evidence of an authenticated external VPN tunnel or an operational reserve switch. For A03/R06, retain separate authorized lab observations of actual tunnel traffic and endpoint identity. These clarifications do not add case IDs or change the 34-case evidence completeness schema.
+
 ## Release gate
 Each case is NOT RUN until evidence is recorded. Record PASS/FAIL/BLOCKED, redacted observations and build SHA. Unit policy tests do not establish device leak prevention, operational failover or resistance to network filtering. No subscriber rollout without verified A01–A18, R01–R06 and T01–T10 (34 cases total), authorized infrastructure, backup recovery and a reviewed release build. Transport cases T01–T10 are defined in [transport resilience acceptance](joker-shield-filtering-resilience-lab.md). The offline `tools/shield/device_evidence_gate.py` checks record completeness only: missing, FAIL, BLOCKED or NOT_RUN cases prevent completeness. Even a complete PASS record is not authenticated evidence or release approval. Independent review of the redacted observations and owner approval remain mandatory. A successful policy-only CI run cannot substitute for a successful Android APK build.
