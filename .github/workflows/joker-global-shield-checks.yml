@@ -163,3 +163,72 @@ jobs:
       - name: Check Android core diagnostic privacy
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_core_diagnostic_privacy.py' -v
+  native-xray-lab:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'shield/native-xray-ci-lab' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feature/joker-global-resilience-v1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch and verify fixed upstream laboratory release
+        shell: bash
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=v26.11.9
+          expected=b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82
+          work="$RUNNER_TEMP/joker-xray-lab"
+          mkdir -m 700 "$work"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 \
+            --header "Authorization: Bearer $GH_API_TOKEN" --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/XTLS/Xray-core/releases/tags/$version" -o "$work/release.json"
+          unset GH_API_TOKEN
+          python3 - "$work/release.json" "$version" "$expected" <<'PY'
+          import json, sys
+          path, version, expected = sys.argv[1:]
+          with open(path) as stream:
+              release = json.load(stream)
+          matches = [a for a in release["assets"] if a["name"] == "Xray-linux-64.zip"]
+          assert release["tag_name"] == version and not release["draft"]
+          assert len(matches) == 1
+          assert matches[0]["digest"] == "sha256:" + expected
+          assert matches[0]["browser_download_url"] == "https://github.com/XTLS/Xray-core/releases/download/" + version + "/Xray-linux-64.zip"
+          PY
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 \
+            "https://github.com/XTLS/Xray-core/releases/download/$version/Xray-linux-64.zip" -o "$work/xray.zip"
+          printf '%s  %s\n' "$expected" "$work/xray.zip" | sha256sum --check
+          python3 - "$work" <<'PY'
+          from pathlib import Path
+          import sys, zipfile
+          work = Path(sys.argv[1])
+          with zipfile.ZipFile(work / "xray.zip") as archive:
+              names = [entry for entry in archive.infolist() if entry.filename == "xray"]
+              assert len(names) == 1 and 0 < names[0].file_size < 100_000_000
+              (work / "xray").write_bytes(archive.read(names[0]))
+          (work / "xray").chmod(0o500)
+          PY
+          sha256sum "$work/xray" | cut -d ' ' -f 1 > "$work/binary.sha256"
+      - name: Execute native lab without external network access
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/joker-xray-lab"
+          digest="$(cat "$work/binary.sha256")"
+          # A new network namespace contains only loopback. Run the
+          # actual test as the unprivileged runner, with an empty environment.
+          # Namespace setup failure fails this test, never runs it outside.
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            # Query netlink in the current namespace, not the inherited
+            # sysfs mount, which can still expose the host interface list.
+            test "$(ip -o link show | wc -l)" -eq 1 || { echo "Lab isolation check failed"; exit 1; }
+            ip link show dev lo >/dev/null || { echo "Lab loopback missing"; exit 1; }
+            echo "Loopback-only network namespace verified"
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin \
+              timeout --kill-after=5s 90s python3 "$2" --xray "$3" --sha256 "$4"
+          ' _ "$(id -un)" "$GITHUB_WORKSPACE/tools/shield/xray_loopback_lab.py" "$work/xray" "$digest"
