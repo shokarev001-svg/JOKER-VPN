@@ -84,6 +84,11 @@ class RecoveryCancellationWiringTests(unittest.TestCase):
         topology = source.split("onTopologyChanged = { available ->", 1)[1].split(").also", 1)[0]
         self.assertIn("if (monitorIsCurrent()) {\n                    probeEpoch.invalidate()\n                    shieldRecoveryAdmission.cancel()", topology)
 
+    def test_runtime_cancels_the_combined_decision_bridge(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        self.assertIn("private val shieldRecoveryAdmission = RecoveryDecisionBridge()", source)
+        self.assertNotIn("SignedRecoveryAdmission()", source)
+
     def test_no_live_admission_or_switch_enabled(self):
         source = SOURCE.read_text(encoding="utf-8")
         self.assertNotIn("shieldRecoveryAdmission.issue(", source)
