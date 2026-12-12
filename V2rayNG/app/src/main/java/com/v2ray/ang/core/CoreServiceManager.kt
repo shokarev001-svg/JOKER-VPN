@@ -387,6 +387,9 @@ object CoreServiceManager {
             return
         }
 
+        // A newer manual request supersedes earlier measurements even in the same session.
+        probeEpoch.invalidate()
+        localCoreObservation.invalidate()
         connectionTestScope.coroutineContext.cancelChildren()
         val epoch = probeEpoch.capture()
         val observationToken = localCoreObservation.capture()
@@ -411,6 +414,7 @@ object CoreServiceManager {
             }
 
             ensureActive()
+            val measuredAt = android.os.SystemClock.elapsedRealtime()
             val endpoint = if (time >= 0) SpeedtestManager.getRemoteIPInfo() else null
             val result = ConnectionTestResult(
                 delayMillis = time,
@@ -422,7 +426,7 @@ object CoreServiceManager {
                 if (isRunning() && !isReloading && probeEpoch.isCurrent(epoch) && getService() === service) {
                     if (service is CoreVpnService) {
                         val now = android.os.SystemClock.elapsedRealtime()
-                        if (localCoreObservation.record(observationToken, time >= 0, now)) {
+                        if (localCoreObservation.recordFresh(observationToken, time >= 0, measuredAt, now)) {
                             val observation = localCoreObservation.snapshot(observationToken, now)
                             LogUtil.i(AppConfig.TAG, "GLOBAL_SHIELD local_core=${observation.state.name} tunnel=UNVERIFIED")
                         }
