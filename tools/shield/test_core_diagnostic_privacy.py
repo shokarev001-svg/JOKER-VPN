@@ -101,7 +101,10 @@ class LocalCoreObservationWiringTests(unittest.TestCase):
         self.assertIn("val observationToken = localCoreObservation.capture()", measure)
         self.assertIn("probeEpoch.isCurrent(epoch) && getService() === service", measure)
         self.assertIn("if (service is CoreVpnService)", measure)
-        self.assertIn("localCoreObservation.record(observationToken, time >= 0, now)", measure)
+        self.assertIn("localCoreObservation.recordFresh(observationToken, time >= 0, measuredAt, now)", measure)
+        self.assertLess(measure.index("val measuredAt ="), measure.index("SpeedtestManager.getRemoteIPInfo()"))
+        self.assertLess(measure.index("probeEpoch.invalidate()"), measure.index("val epoch = probeEpoch.capture()"))
+        self.assertLess(measure.index("localCoreObservation.invalidate()"), measure.index("val observationToken = localCoreObservation.capture()"))
         self.assertIn("tunnel=UNVERIFIED", measure)
 
     def test_context_changes_clear_local_observation(self):
