@@ -391,7 +391,89 @@ jobs:
         if grep -Eq 'Failed to stop V2Ray loop|Failed to establish VPN interface' "$RUNNER_TEMP/shield-invalid-profile.log"; then exit 1; fi
         echo "Invalid profile rejected before corrected native core start"
         "$adb" shell am force-stop "$package"
+        "$adb" logcat -c
+        # Capture diagnostics even if instrumentation fails; preserve the failure.
+        instrument_rc=0
+        timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.joker.shield.ShieldBoundServiceStopTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-bound-stop.txt" || instrument_rc=$?
+        "$adb" logcat -d -v threadtime -s "$package:V" >"$RUNNER_TEMP/shield-bound-stop.log"
+        "$adb" logcat -d -s AndroidRuntime:E GoLog:V >"$RUNNER_TEMP/shield-bound-stop-native.log"
+        # Print only fixed diagnostic categories, never complete native logs.
+        python3 - "$RUNNER_TEMP/shield-bound-stop.log" "$RUNNER_TEMP/shield-bound-stop-native.log" <<'PY'
+        import sys
+        from pathlib import Path
+        app, native = (Path(p).read_text(errors="replace") for p in sys.argv[1:])
+        markers = (
+            "StartCore-VPN: Service created", "StartCore-VPN: Permission not granted",
+            "StartCore-VPN: Selected profile unavailable", "Failed to establish VPN interface",
+            "StartCore-VPN: Configuration failed", "StartCore-Manager: Starting core loop",
+            "StartCore-Manager: Failed to start VPN core", "StartCore-VPN: Failed to start core loop",
+            "StartCore-Manager: Core started successfully", "StartCore-VPN: Service destroyed",
+            "StartCore-VPN: Active core start retained", "StartCore-VPN: Permission revoked",
+            "StartCore-Manager: Failed to stop V2Ray loop",
+        )
+        for marker in markers:
+            print(f"lifecycle {marker}: {app.count(marker)}")
+        for marker in ("UnsatisfiedLinkError", "SecurityException", "IllegalStateException",
+                       "FATAL EXCEPTION", "failed to load", "failed to start", "address already in use",
+                       "permission denied", "geoip.dat", "geosite.dat", "invalid UUID",
+                       "invalid config", "no such file", "network is unreachable"):
+            print(f"native category {marker}: {native.lower().count(marker.lower())}")
+        PY
+        python3 - "$RUNNER_TEMP/shield-bound-stop.log" <<'PY'
+        import re
+        import sys
+        from pathlib import Path
+        log = Path(sys.argv[1]).read_text(errors="replace")
+        for match in re.finditer(r"SHIELD_DESTROY_LAB stage=(?:BEFORE_DIRECT_STOP|DIRECT_STOP_RETURNED|AWAIT_TIMEOUT|BEFORE_FINALLY_STOP|BOUND_STOP_CONFIRMED) present=(?:true|false) started=(?:true|false) foreground=(?:true|false) clients=\d+", log):
+            print(match.group(0))
+        for marker in ("VPN interface closed in onDestroy", "Destroy cleanup failed", "Failed to close interface in onDestroy"):
+            print(f"destroy diagnostic {marker}: {log.count(marker)}")
+        PY
+        test "$instrument_rc" -eq 0
+        grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-bound-stop.txt"
+        if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-bound-stop.txt"; then exit 1; fi
+        test "$(grep -Fc 'StartCore-Manager: Core started successfully' "$RUNNER_TEMP/shield-bound-stop.log")" -eq 2
+        test "$(grep -Fc 'StartCore-VPN: Service destroyed' "$RUNNER_TEMP/shield-bound-stop.log")" -eq 2
+        if grep -Eq 'Failed to start VPN core|Failed to stop V2Ray loop|Failed to establish VPN interface' "$RUNNER_TEMP/shield-bound-stop.log"; then exit 1; fi
+        python3 - "$RUNNER_TEMP/shield-bound-stop.log" <<'PY'
+        import re
+        import sys
+        from pathlib import Path
+        log = Path(sys.argv[1]).read_text(errors="replace")
+        bound = re.search(r"SHIELD_DESTROY_LAB stage=BOUND_STOP_CONFIRMED present=true started=false foreground=(?:true|false) clients=[1-9]\d*", log)
+        assert bound, "retained system binding not demonstrated"
+        starts = [m.start() for m in re.finditer("StartCore-Manager: Core started successfully", log)]
+        destroys = [m.start() for m in re.finditer("StartCore-VPN: Service destroyed", log)]
+        assert len(starts) == len(destroys) == 2
+        assert starts[0] < bound.start() < destroys[0] < starts[1] < destroys[1]
+        assert "Destroy cleanup failed" not in log
+        assert "Core already running" not in log
+        print("Bound service after direct stop released by explicit app stop, then restarted")
+        PY
+        "$adb" shell am force-stop "$package"
+        # Verify the native stop flag, not just Android service destruction.
+        python3 - "$RUNNER_TEMP" <<'PY'
+        import sys
+        from pathlib import Path
+        root = Path(sys.argv[1])
+        for filename, expected_starts, expected_stops in (
+            ("shield-duplicate-start.log", 1, 1),
+            ("shield-native-cycle.log", 2, 2),
+            ("shield-invalid-profile.log", 1, 2),
+            ("shield-bound-stop.log", 2, 2),
+        ):
+            log = (root / filename).read_text(errors="replace")
+            import re
+            starts = [m.start() for m in re.finditer("StartCore-Manager: Starting core loop", log)]
+            success = [m.start() for m in re.finditer("StartCore-Manager: Core started successfully", log)]
+            stops = [m.start() for m in re.finditer("StartCore-Manager: Native stop confirmed", log)]
+            assert len(starts) == expected_stops and len(success) == expected_starts and len(stops) == expected_stops, filename
+            assert all(starts[i] < stops[i] for i in range(len(stops))), filename
+            assert all(stops[i] < starts[i + 1] for i in range(len(stops) - 1)), filename
+            assert all(marker not in log for marker in ("Native stop not confirmed", "Native stop admission delayed", "Failed to stop V2Ray loop")), filename
+            print(f"{filename}: native stop confirmed before subsequent start ({len(stops)} stops)")
+        PY
         "$adb" shell cmd appops set "$package" ACTIVATE_VPN default
         "$adb" uninstall "$package.test"
         "$adb" uninstall "$package"
-        echo '{"result":"PASS","scope":"android_emulator_invalid_profile_recovery","instrumentation_cases":6,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
+        echo '{"result":"PASS","scope":"android_emulator_native_mutation_stop_order","instrumentation_cases":7,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
