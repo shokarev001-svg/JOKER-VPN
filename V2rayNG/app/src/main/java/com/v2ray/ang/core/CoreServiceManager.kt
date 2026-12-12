@@ -344,10 +344,9 @@ object CoreServiceManager {
         val service = getService() ?: return false
         if (!isRunning()) return false
         val guid = runningProfileGuid ?: return false
-        if (!reloadGate.tryAcquire()) return false
-        val operation = nativeOperations.tryBegin(NativeOperationGate.Kind.RELOAD)
-        if (operation == null) {
-            reloadGate.release()
+        val operation = nativeOperations.tryBegin(NativeOperationGate.Kind.RELOAD) ?: return false
+        if (!reloadGate.tryAcquire()) {
+            nativeOperations.finish(operation)
             return false
         }
         fun stillCurrent() = lifecycleEpoch.isCurrent(epoch) && getService() === service && runningProfileGuid == guid
