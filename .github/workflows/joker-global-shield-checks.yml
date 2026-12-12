@@ -164,7 +164,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_core_diagnostic_privacy.py' -v
   native-xray-lab:
-    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'shield/native-xray-ci-lab' || github.event.pull_request.head.ref == 'shield/native-client-recovery-lab') && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feature/joker-global-resilience-v1'
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'shield/native-xray-ci-lab' || github.event.pull_request.head.ref == 'shield/native-client-recovery-lab' || github.event.pull_request.head.ref == 'shield/native-recovery-negative-lab') && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feature/joker-global-resilience-v1'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
