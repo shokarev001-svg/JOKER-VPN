@@ -120,6 +120,28 @@ public final class SignedConfigVerifierCheck {
             ConfigEnvelopeRecord bad = new ConfigEnvelopeRecord(v, i, e, data, sign(trusted, v, i, e, data));
             reject(() -> SignedReserveRoster.verify(key, v, n, "lab", bad));
         }
+        byte[] profile = {97, 98, 99}; // synthetic bytes, not a VPN credential
+        String profileDigest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        byte[] boundRoster = ("JOKER-RESERVE-V1\nscope=lab\nnode=a:" + profileDigest +
+                "\nnode=b:" + digest + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        SignedReserveRoster bound = SignedReserveRoster.verify(key, v, n, "lab",
+                new ConfigEnvelopeRecord(v, i, e, boundRoster, sign(trusted, v, i, e, boundRoster)));
+        byte[] authenticated = bound.verifyProfile("a", profile, v, n, "lab");
+        check(Arrays.equals(authenticated, profile) && authenticated != profile);
+        profile[0] = 100;
+        check(authenticated[0] == 97);
+        reject(() -> bound.verifyProfile("a", profile, v, n, "lab"));
+        reject(() -> bound.verifyProfile("b", authenticated, v, n, "lab"));
+        reject(() -> bound.verifyProfile("unknown", authenticated, v, n, "lab"));
+        reject(() -> bound.verifyProfile(null, authenticated, v, n, "lab"));
+        reject(() -> bound.verifyProfile("a", authenticated, v + 1, n, "lab"));
+        reject(() -> bound.verifyProfile("a", authenticated, v, e, "lab"));
+        reject(() -> bound.verifyProfile("a", authenticated, v, i - 1, "lab"));
+        reject(() -> bound.verifyProfile("a", authenticated, v, n, "other"));
+        reject(() -> bound.verifyProfile("a", null, v, n, "lab"));
+        reject(() -> bound.verifyProfile("a", new byte[0], v, n, "lab"));
+        reject(() -> bound.verifyProfile("a", new byte[262145], v, n, "lab"));
+        check(Arrays.equals(authenticated, bound.verifyProfile("a", authenticated, v, e - 1, "lab")));
         System.out.println("SignedConfigVerifier: " + checks + " checks passed");
     }
 }
