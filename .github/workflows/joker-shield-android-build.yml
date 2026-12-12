@@ -214,15 +214,41 @@ jobs:
         "$sdk/sdkmanager" --install "emulator" "system-images;android-35;google_apis;x86_64"
         echo no | "$sdk/avdmanager" create avd --name shield_smoke --package "system-images;android-35;google_apis;x86_64" --force
         adb="$ANDROID_HOME/platform-tools/adb"
-        "$ANDROID_HOME/emulator/emulator" -avd shield_smoke -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data >"$RUNNER_TEMP/shield-emulator.log" 2>&1 &
+        export ANDROID_SERIAL=emulator-5554
+        emulator="$ANDROID_HOME/emulator/emulator"
+        "$emulator" -accel-check
+        "$adb" start-server
+        "$emulator" -avd shield_smoke -port 5554 -accel on -cores 2 -memory 2048 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data >"$RUNNER_TEMP/shield-emulator.log" 2>&1 &
         emulator_pid=$!
-        trap '"$adb" emu kill >/dev/null 2>&1 || true; kill "$emulator_pid" 2>/dev/null || true' EXIT
-        timeout 180 "$adb" wait-for-device
-        for attempt in $(seq 1 90); do
-          if [ "$("$adb" shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; then break; fi
-          sleep 2
+        cleanup() {
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "Emulator smoke test failed; startup diagnostics:"
+            "$adb" devices -l || true
+            tail -n 100 "$RUNNER_TEMP/shield-emulator.log" || true
+          fi
+          timeout 10 "$adb" emu kill >/dev/null 2>&1 || true
+          kill "$emulator_pid" 2>/dev/null || true
+          exit "$rc"
+        }
+        trap cleanup EXIT
+        # Fail promptly on emulator exit, but allow a bounded cold boot.
+        deadline=$((SECONDS+300))
+        booted=false
+        while [ "$SECONDS" -lt "$deadline" ]; do
+          if ! kill -0 "$emulator_pid" 2>/dev/null; then
+            echo "Emulator process exited before boot"
+            exit 1
+          fi
+          state="$(timeout 5 "$adb" get-state 2>/dev/null || true)"
+          if [ "$state" = device ]; then
+            completed="$(timeout 5 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)"
+            if [ "$completed" = 1 ]; then booted=true; break; fi
+          fi
+          sleep 3
         done
-        test "$("$adb" shell getprop sys.boot_completed | tr -d "\r")" = 1
+        test "$booted" = true || { echo "Emulator cold boot deadline exceeded"; exit 1; }
+        echo "Emulator boot completed"
         "$adb" shell cmd connectivity airplane-mode enable
         "$adb" shell svc wifi disable
         "$adb" shell svc data disable
