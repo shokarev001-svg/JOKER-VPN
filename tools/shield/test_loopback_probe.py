@@ -138,6 +138,86 @@ class AuthenticatedLoopbackTests(unittest.TestCase):
             self.assertEqual(self.request(primary, primary_client, "localhost"), b"lab-ok\n")
             self.assertEqual(restored.result(timeout=6), "tls_ok")
 
+    @staticmethod
+    def recover_lab(primary_request, reserve_request):
+        """One attempt per local lab endpoint; never an Android routing operation."""
+        for node, request in (("primary", primary_request), ("reserve", reserve_request)):
+            try:
+                payload = request()
+            except ssl.SSLCertVerificationError:
+                return "identity_rejected", node
+            except (ConnectionError, TimeoutError):
+                continue
+            except ssl.SSLError:
+                # An ambiguous TLS failure is not proof of an unavailable node.
+                return "tls_unknown", node
+            if payload != b"lab-ok\n":
+                return "unexpected_response", node
+            return "authenticated_response", node
+        return "unavailable", None
+
+    def test_automatic_lab_recovery_on_refusal(self):
+        primary_client = ssl.create_default_context(cafile=str(self.cert))
+        reserve_client = ssl.create_default_context(cafile=str(self.reserve_cert))
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as primary, \
+                socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserve, \
+                concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            primary.bind(("127.0.0.1", 0))
+            reserve.bind(("127.0.0.1", 0))
+            reserve.listen(1)
+            worker = pool.submit(self.serve_once, reserve, self.reserve_context)
+            result = self.recover_lab(
+                lambda: self.request(primary, primary_client, "localhost"),
+                lambda: self.request(reserve, reserve_client, "reserve.invalid"))
+            self.assertEqual(result, ("authenticated_response", "reserve"))
+            self.assertEqual(worker.result(timeout=6), "tls_ok")
+
+    def test_automatic_lab_recovery_stops_on_bad_primary_identity(self):
+        wrong_client = ssl.create_default_context(cafile=str(self.reserve_cert))
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as primary, \
+                concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            primary.bind(("127.0.0.1", 0))
+            primary.listen(1)
+            worker = pool.submit(self.serve_once, primary)
+            result = self.recover_lab(
+                lambda: self.request(primary, wrong_client, "localhost"),
+                lambda: self.fail("reserve must not be attempted after identity rejection"))
+            self.assertEqual(result, ("identity_rejected", "primary"))
+            self.assertEqual(worker.result(timeout=6), "tls_rejected")
+
+    def test_automatic_lab_recovery_exhausts_two_refused_endpoints(self):
+        client = ssl.create_default_context(cafile=str(self.cert))
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as primary, \
+                socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserve:
+            primary.bind(("127.0.0.1", 0))
+            reserve.bind(("127.0.0.1", 0))
+            attempts = []
+            def request(listener, node):
+                attempts.append(node)
+                return self.request(listener, client, "localhost")
+            result = self.recover_lab(lambda: request(primary, "primary"),
+                                      lambda: request(reserve, "reserve"))
+            self.assertEqual(result, ("unavailable", None))
+            self.assertEqual(attempts, ["primary", "reserve"])
+
+    def test_automatic_lab_recovery_keeps_healthy_primary(self):
+        client = ssl.create_default_context(cafile=str(self.cert))
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as primary, \
+                concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            primary.bind(("127.0.0.1", 0))
+            primary.listen(1)
+            worker = pool.submit(self.serve_once, primary)
+            result = self.recover_lab(
+                lambda: self.request(primary, client, "localhost"),
+                lambda: self.fail("healthy primary must not trigger reserve"))
+            self.assertEqual(result, ("authenticated_response", "primary"))
+            self.assertEqual(worker.result(timeout=6), "tls_ok")
+
+    def test_automatic_lab_recovery_rejects_unexpected_payload(self):
+        result = self.recover_lab(lambda: b"wrong\n",
+            lambda: self.fail("unexpected response must not trigger reserve"))
+        self.assertEqual(result, ("unexpected_response", "primary"))
+
     def test_wrong_identity_rejected(self):
         self.assert_rejected(ssl.create_default_context(cafile=str(self.cert)), "wrong.invalid")
 
