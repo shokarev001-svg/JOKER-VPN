@@ -51,6 +51,8 @@ class ShieldNativeServiceCycleTest {
             serverPort = "1"
             password = "00000000-0000-4000-8000-000000000001"
             network = "tcp"
+            // VLESS requires an explicit protocol encryption value, even in this loopback-only fixture.
+            method = "none"
             security = "none"
         }
         val guid = MmkvManager.encodeServerConfig("", profile)
