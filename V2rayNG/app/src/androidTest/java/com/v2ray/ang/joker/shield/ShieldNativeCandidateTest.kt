@@ -73,24 +73,30 @@ class ShieldNativeCandidateTest {
     }
 
     private enum class Response { MATCH, CONNECT_FAILED, STATUS_MISSING, STATUS_REJECTED,
-        HEADER_MISSING, LENGTH_MISMATCH, BODY_INCOMPLETE, BODY_MISMATCH, IO_FAILURE }
+        HEADER_MISSING, LENGTH_MISMATCH, BODY_INCOMPLETE, BODY_MISMATCH, IO_FAILURE,
+        CONNECT_TIMEOUT, WRITE_TIMEOUT, STATUS_TIMEOUT, HEADER_TIMEOUT, BODY_TIMEOUT }
     private fun request(proxy: Int, target: Int, token: String): Response {
         var connected = false
+        var timeoutStage = Response.CONNECT_TIMEOUT
         return try {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(loopback, proxy), 2000)
                 connected = true
+                timeoutStage = Response.WRITE_TIMEOUT
                 socket.soTimeout = 3000
                 val req = "GET http://$host:$target/lab HTTP/1.1\r\nHost: $host:$target\r\nConnection: close\r\n\r\n"
                 socket.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
                 val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                timeoutStage = Response.STATUS_TIMEOUT
                 val status = reader.readLine() ?: return Response.STATUS_MISSING
                 if (!status.startsWith("HTTP/1.1 200 ") && !status.startsWith("HTTP/1.0 200 ")) return Response.STATUS_REJECTED
+                timeoutStage = Response.HEADER_TIMEOUT
                 var length: Int? = null
                 repeat(32) {
                     val line = reader.readLine() ?: return Response.HEADER_MISSING
                     if (line.isEmpty()) {
                         if (length != token.length) return Response.LENGTH_MISMATCH
+                        timeoutStage = Response.BODY_TIMEOUT
                         val buf = CharArray(token.length)
                         var pos = 0
                         while (pos < buf.size) {
@@ -109,6 +115,8 @@ class ShieldNativeCandidateTest {
                 }
                 Response.HEADER_MISSING
             }
+        } catch (_: java.net.SocketTimeoutException) {
+            timeoutStage
         } catch (_: IOException) {
             if (connected) Response.IO_FAILURE else Response.CONNECT_FAILED
         }
@@ -136,6 +144,13 @@ class ShieldNativeCandidateTest {
             Canary().use { reserve ->
                 listener().use { unused ->
                     // Keep the destination bound but never accepting, so a direct path cannot return a canary.
+                    // Prove both synthetic HTTP fixtures work independently of the native core.
+                    assertEquals("Primary fixture direct self-check", Response.MATCH,
+                        request(primary.port, unused.localPort, primary.token))
+                    assertEquals("Reserve fixture direct self-check", Response.MATCH,
+                        request(reserve.port, unused.localPort, reserve.token))
+                    assertTrue("Primary fixture hit count", primary.hits.compareAndSet(1, 0))
+                    assertTrue("Reserve fixture hit count", reserve.hits.compareAndSet(1, 0))
                     val held = List(5) { listener() }
                     val ports = held.map { it.localPort }
                     val (a, b, pa, pb, wrong) = ports
