@@ -2,7 +2,7 @@ name: Shield native Android candidate loopback lab
 on:
   push:
     branches:
-      - shield/android-native-candidate-lab
+      - shield/android-candidate-evidence-lab
     paths:
       - 'V2rayNG/**'
       - '.github/workflows/joker-shield-android-candidate-lab.yml'
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/shield/android-native-candidate-lab'
+    if: github.ref == 'refs/heads/shield/android-candidate-evidence-lab'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -89,7 +89,7 @@ jobs:
       env:
         JOKER_ACTIVATION_URL: ""
         JOKER_SUPPORT_ENABLED: "false"
-        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-native-candidate-lab' }}
+        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-candidate-evidence-lab' }}
       run: |
         set -eu
         python3 - <<'PY'
@@ -133,7 +133,7 @@ jobs:
         done
         exit 1
     - name: Run Android security and invalid profile recovery instrumentation
-      if: github.ref == 'refs/heads/shield/android-native-candidate-lab'
+      if: github.ref == 'refs/heads/shield/android-candidate-evidence-lab'
       shell: bash
       run: |
         set -euo pipefail
@@ -266,7 +266,22 @@ jobs:
         timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.joker.shield.ShieldServicePreflightTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-service-instrumentation.txt"
         grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-service-instrumentation.txt"
         if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-service-instrumentation.txt"; then exit 1; fi
-        "$adb" logcat -d -s "$package:V" >"$RUNNER_TEMP/shield-service.log"
+        # Wait briefly for lifecycle evidence without converting missing evidence into a pass.
+        for evidence_attempt in 1 2 3 4 5; do
+          "$adb" logcat -d -b main -s "$package:V" >"$RUNNER_TEMP/shield-service.log"
+          if grep -Fq 'StartCore-VPN: Selected profile unavailable' "$RUNNER_TEMP/shield-service.log" && grep -Fq 'StartCore-VPN: Service destroyed' "$RUNNER_TEMP/shield-service.log"; then
+            break
+          fi
+          sleep 1
+        done
+        # Emit only fixed marker counts; do not dump application logs.
+        python3 - "$RUNNER_TEMP/shield-service.log" <<'PY'
+        import sys
+        from pathlib import Path
+        log = Path(sys.argv[1]).read_text(errors="replace")
+        for marker in ("StartCore-VPN: Service created", "StartCore-VPN: Service command received", "StartCore-VPN: Selected profile unavailable", "StartCore-VPN: Service destroyed", "StartCore-VPN: Permission not granted", "StartCore-Manager: Core started successfully", "StartCore-VPN: Failed to establish VPN interface"):
+            print(f"Preflight evidence {marker}: {log.count(marker)}")
+        PY
         grep -F 'StartCore-VPN: Selected profile unavailable' "$RUNNER_TEMP/shield-service.log"
         grep -F 'StartCore-VPN: Service destroyed' "$RUNNER_TEMP/shield-service.log"
         if grep -Eq 'StartCore-Manager: Core started successfully|StartCore-VPN: Failed to establish VPN interface' "$RUNNER_TEMP/shield-service.log"; then exit 1; fi
