@@ -207,5 +207,27 @@ class VpnUnexpectedDestroyTests(unittest.TestCase):
         self.assertLess(cleanup.index("isRunning = false"), cleanup.index("CoreServiceManager.stopCoreLoop()"))
         self.assertLess(cleanup.index("CoreServiceManager.stopCoreLoop()"), cleanup.index("if (isForced)"))
 
+class NativeMutationAdmissionWiringTests(unittest.TestCase):
+    def test_start_releases_exact_admission_in_finally(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        start = source.split("fun startCoreLoop(", 1)[1].split("private fun startCoreLoopAdmitted", 1)[0]
+        self.assertIn("nativeOperations.tryBegin(NativeOperationGate.Kind.START) ?: return false", start)
+        self.assertLess(start.index("nativeOperations.tryBegin"), start.index("startCoreLoopAdmitted(vpnInterface)"))
+        self.assertIn("finally {\n            nativeOperations.finish(operation)", start)
+
+    def test_stop_reserves_before_cleanup_and_waits_for_exclusive_admission(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        stop = source.split("fun stopCoreLoop(): Boolean {", 1)[1].split("private fun stopCoreLoopAdmitted", 1)[0]
+        self.assertLess(stop.index("nativeOperations.requestStop()"), stop.index("stopCoreLoopAdmitted()"))
+        self.assertLess(stop.index("nativeOperations.tryBeginStop(operation)"), stop.index("coreController.stopLoop()"))
+        self.assertLess(stop.index("if (isRunning()) {", stop.index("coreController.stopLoop()")), stop.index("nativeOperations.finish(operation)"))
+        self.assertNotIn("nativeOperations.finish(operation)", stop.split("catch (_: Exception)", 1)[1])
+
+    def test_reload_acquires_admission_and_releases_in_finally(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        reload = source.split("private fun reloadCore(): Boolean {", 1)[1].split("fun queryAllOutboundTrafficStats", 1)[0]
+        self.assertLess(reload.index("nativeOperations.tryBegin(NativeOperationGate.Kind.RELOAD)"), reload.index("coreController.stopLoop()"))
+        self.assertIn("finally {\n            nativeOperations.finish(operation)\n            reloadGate.release()", reload)
+
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,7 @@ import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.joker.shield.NativeOperationGate
 import com.v2ray.ang.joker.shield.LocalCoreObservation
 import com.v2ray.ang.joker.shield.ProbeEpoch
 import com.v2ray.ang.joker.shield.ReloadGate
@@ -68,6 +69,7 @@ object CoreServiceManager {
     private val lifecycleEpoch = ProbeEpoch()
     // Cancellation wiring only. No issuance or native failover is enabled.
     private val shieldRecoveryAdmission = RecoveryDecisionBridge()
+    private val nativeOperations = NativeOperationGate()
     private val reloadGate = ReloadGate()
     private val isReloading: Boolean get() = reloadGate.isActive()
 
@@ -105,6 +107,15 @@ object CoreServiceManager {
      * Starts the V2Ray core service.
      */
     fun startCoreLoop(vpnInterface: ParcelFileDescriptor?): Boolean {
+        val operation = nativeOperations.tryBegin(NativeOperationGate.Kind.START) ?: return false
+        return try {
+            startCoreLoopAdmitted(vpnInterface)
+        } finally {
+            nativeOperations.finish(operation)
+        }
+    }
+
+    private fun startCoreLoopAdmitted(vpnInterface: ParcelFileDescriptor?): Boolean {
         if (isRunning()) {
             LogUtil.w(AppConfig.TAG, "StartCore-Manager: Core already running")
             return false
@@ -221,6 +232,42 @@ object CoreServiceManager {
      * @return True if the core was stopped successfully, false otherwise.
      */
     fun stopCoreLoop(): Boolean {
+        // Reserve before cleanup; no new native mutation can overtake this stop.
+        val operation = nativeOperations.requestStop() ?: return false
+        return try {
+            stopCoreLoopAdmitted()
+        } finally {
+            CoroutineScope(Dispatchers.IO).launch {
+                // A reload may have temporarily stopped the core. Wait for its
+                // exact mutation to finish before checking native running state.
+                val started = android.os.SystemClock.elapsedRealtime()
+                var slowReported = false
+                while (!nativeOperations.tryBeginStop(operation)) {
+                    if (!slowReported && android.os.SystemClock.elapsedRealtime() - started >= 10000L) {
+                        slowReported = true
+                        LogUtil.w(AppConfig.TAG, "StartCore-Manager: Native stop admission delayed")
+                    }
+                    // Do not discard a requested stop while an older mutation
+                    // is still in flight. New mutations remain blocked.
+                    kotlinx.coroutines.delay(if (slowReported) 250L else 20L)
+                }
+                try {
+                    if (isRunning()) coreController.stopLoop()
+                    if (isRunning()) {
+                        LogUtil.e(AppConfig.TAG, "StartCore-Manager: Native stop not confirmed")
+                        return@launch
+                    }
+                    LogUtil.i(AppConfig.TAG, "StartCore-Manager: Native stop confirmed")
+                    nativeOperations.finish(operation)
+                } catch (_: Exception) {
+                    // Keep the reservation active on uncertain native shutdown.
+                    LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop V2Ray loop")
+                }
+            }
+        }
+    }
+
+    private fun stopCoreLoopAdmitted(): Boolean {
         lifecycleEpoch.invalidate()
         shieldRecoveryAdmission.cancel()
         localCoreObservation.invalidate()
@@ -232,16 +279,6 @@ object CoreServiceManager {
         networkMonitor?.unregister()
         networkMonitor = null
         currentVpnInterface = null
-
-        if (isRunning()) {
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    coreController.stopLoop()
-                } catch (e: Exception) {
-                    LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop V2Ray loop")
-                }
-            }
-        }
 
         // Close existing browser dialer
         CoreNativeManager.reconcileBrowserDialer("")
@@ -308,7 +345,11 @@ object CoreServiceManager {
         val service = getService() ?: return false
         if (!isRunning()) return false
         val guid = runningProfileGuid ?: return false
-        if (!reloadGate.tryAcquire()) return false
+        val operation = nativeOperations.tryBegin(NativeOperationGate.Kind.RELOAD) ?: return false
+        if (!reloadGate.tryAcquire()) {
+            nativeOperations.finish(operation)
+            return false
+        }
         fun stillCurrent() = lifecycleEpoch.isCurrent(epoch) && getService() === service && runningProfileGuid == guid
 
         return try {
@@ -339,6 +380,7 @@ object CoreServiceManager {
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
             false
         } finally {
+            nativeOperations.finish(operation)
             reloadGate.release()
         }
     }
