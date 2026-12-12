@@ -150,5 +150,24 @@ class ConfigDiagnosticPrivacyTests(unittest.TestCase):
             self.assertNotIn("${resolvedOutbound.tag}", call)
             self.assertNotIn("$outboundTag", call)
 
+class VpnStartPreflightTests(unittest.TestCase):
+    def test_selected_profile_is_checked_before_interface(self):
+        source = (SOURCE.parent.parent / "service" / "CoreVpnService.kt").read_text(encoding="utf-8")
+        setup = source.split("private fun setupVpnService(): Boolean {", 1)[1].split("private fun configureVpnService()", 1)[0]
+        self.assertIn("val selected = MmkvManager.getSelectServer()", setup)
+        guard = setup.split("if (selected.isNullOrBlank() || MmkvManager.decodeServerConfig(selected) == null) {", 1)[1].split("}", 1)[0]
+        self.assertIn("return false", guard)
+        self.assertLess(setup.index("MmkvManager.decodeServerConfig(selected)"), setup.index("if (configureVpnService()"))
+        self.assertLess(setup.index("MmkvManager.decodeServerConfig(selected)"), setup.index("runTun2socks()"))
+        self.assertNotIn("$selected", guard)
+
+    def test_failed_setup_does_not_start_native_core(self):
+        source = (SOURCE.parent.parent / "service" / "CoreVpnService.kt").read_text(encoding="utf-8")
+        startup = source.split("override fun onStartCommand(", 1)[1].split("override fun getService()", 1)[0]
+        guard = startup.split("if (!setupVpnService()) {", 1)[1].split("}", 1)[0]
+        for token in ("stopSelf()", "return START_NOT_STICKY", "Event.START_FAILED"):
+            self.assertIn(token, guard)
+        self.assertLess(startup.index("return START_NOT_STICKY", startup.index("if (!setupVpnService())")), startup.index("startService()"))
+
 if __name__ == "__main__":
     unittest.main()
