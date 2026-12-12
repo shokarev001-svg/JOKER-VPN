@@ -79,8 +79,15 @@ class CoreVpnService : VpnService(), ServiceControl {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         NotificationManager.ensureForeground()
+        // An already established interface with a running core must not be
+        // replaced by a duplicate start (including an Always-on system start).
+        // This is a local lifecycle check, not tunnel verification.
+        if (isRunning && ::mInterface.isInitialized && CoreServiceManager.isRunning()) {
+            LogUtil.i(AppConfig.TAG, "StartCore-VPN: Active core start retained")
+            return START_STICKY
+        }
         // Always-on VPN restarts from OS deliver intent.action == SERVICE_INTERFACE or null intent.
-        // Reset any stuck start lock left by a killed process to allow setupVpnService() to run.
+        // Reset the start lock only after ruling out an already active core.
         val isSystemVpnStart = intent == null || intent.action == SERVICE_INTERFACE
         if (isSystemVpnStart) {
             unlockStart()
