@@ -13,6 +13,7 @@ internal class SignedRecoveryAdmission {
     private val gate = RecoveryAttemptGate()
     private var pending: RecoveryAttemptGate.Ticket? = null
     private var boundRoster: SignedReserveRoster? = null
+    private var issuedTrustedNow: Long = 0
 
     private fun matches(roster: SignedReserveRoster, context: RecoveryAttemptGate.Context): Boolean =
         roster.version == context.configuration && roster.nodes().keys == context.authorizedNodes
@@ -29,6 +30,7 @@ internal class SignedRecoveryAdmission {
         val ticket = gate.issue(decision, context) ?: return null
         pending = ticket
         boundRoster = roster
+        issuedTrustedNow = trustedNow
         return ticket
     }
 
@@ -39,9 +41,11 @@ internal class SignedRecoveryAdmission {
     ): ByteArray? {
         if (pending !== ticket) return null
         val sameRoster = boundRoster === roster
+        val timeNotReversed = trustedNow >= issuedTrustedNow
         pending = null
         boundRoster = null
-        if (!sameRoster || !matches(roster, context) || !gate.consume(ticket, context)) {
+        issuedTrustedNow = 0
+        if (!sameRoster || !timeNotReversed || !matches(roster, context) || !gate.consume(ticket, context)) {
             gate.cancel()
             return null
         }
@@ -53,6 +57,7 @@ internal class SignedRecoveryAdmission {
     @Synchronized fun cancel() {
         pending = null
         boundRoster = null
+        issuedTrustedNow = 0
         gate.cancel()
     }
 }
