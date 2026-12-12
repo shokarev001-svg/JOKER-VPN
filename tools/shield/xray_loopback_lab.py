@@ -191,7 +191,7 @@ def run_lab(binary):
         target = unused.getsockname()[1]
         a, b, ca, bad, restored = allocate_ports(5)
         primary = start(binary, directory, "primary", server_config(a, primary_user, first.port), stack)
-        start(binary, directory, "reserve", server_config(b, reserve_user, second.port), stack)
+        reserve = start(binary, directory, "reserve", server_config(b, reserve_user, second.port), stack)
         primary_client = start(binary, directory, "client_primary", client_config(ca, a, primary_user), stack)
 
         def require(condition, label):
@@ -220,11 +220,38 @@ def run_lab(binary):
         start(binary, directory, "client_restored", client_config(restored, a, primary_user), stack)
         require(request(restored, target, first), "restored primary response")
         require(first.count() == 2 and second.count() == 1, "restored primary route")
+
+        # Confirm a failed replacement is actually stopped, not merely
+        # marked rejected by the controller. Use only synthetic credentials.
+        stop(reserve)
+        rejected_processes = []
+        def start_rejected():
+            process = start(binary, directory, "client_rejected_replacement",
+                            client_config(ca, a, wrong_user), stack)
+            rejected_processes.append(process)
+            return process
+
+        rejected = replace_lab_client(
+            reserve, candidate, lambda: request(ca, target, second),
+            start_rejected, lambda: request(ca, target, first))
+        require(rejected is None, "invalid replacement rejected")
+        require(len(rejected_processes) == 1 and rejected_processes[0].poll() is not None,
+                "invalid replacement process stopped")
+        require(candidate.poll() is not None, "previous reserve client stopped")
+        require(not request(ca, target, first), "rejected listener unavailable")
+        require(first.count() == 2 and second.count() == 1, "rejected replacement no canary traffic")
+        # Manual explicit restart on the same local listener proves cleanup.
+        start(binary, directory, "client_after_rejection",
+              client_config(ca, a, primary_user), stack)
+        require(request(ca, target, first), "explicit restart after rejection")
+        require(first.count() == 3 and second.count() == 1, "explicit restart route")
         return {"result": "PASS", "scope": "native_process_loopback_only",
                 "android_vpn_verified": False, "automatic_switch_verified": False,
                 "lab_client_replacement_verified": True,
                 "cases": ["primary_response", "primary_unavailable",
-                          "wrong_uuid_rejected", "reserve_response", "primary_restored"]}
+                          "wrong_uuid_rejected", "reserve_response", "primary_restored",
+                          "invalid_replacement_stopped", "rejected_listener_unavailable",
+                          "explicit_restart_after_rejection"]}
 
 
 class FixtureTests(unittest.TestCase):
