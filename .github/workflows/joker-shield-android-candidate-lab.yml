@@ -266,7 +266,33 @@ jobs:
         timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.joker.shield.ShieldServicePreflightTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-service-instrumentation.txt"
         grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-service-instrumentation.txt"
         if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-service-instrumentation.txt"; then exit 1; fi
-        "$adb" logcat -d -s "$package:V" >"$RUNNER_TEMP/shield-service.log"
+        # Wait a bounded interval for cross-process lifecycle evidence.
+        # Missing evidence remains a failure, even if instrumentation passed.
+        for attempt in $(seq 1 10); do
+          "$adb" logcat -d -s "$package:V" >"$RUNNER_TEMP/shield-service.log"
+          if grep -Fq 'StartCore-VPN: Selected profile unavailable' "$RUNNER_TEMP/shield-service.log" &&
+             grep -Fq 'StartCore-VPN: Service destroyed' "$RUNNER_TEMP/shield-service.log"; then
+            break
+          fi
+          sleep 1
+        done
+        python3 - "$RUNNER_TEMP/shield-service.log" <<'PY'
+        import sys
+        from pathlib import Path
+        log = Path(sys.argv[1]).read_text(errors="replace")
+        markers = (
+            "StartCore-VPN: Service created",
+            "StartCore-VPN: Service command received",
+            "StartCore-VPN: Permission not granted",
+            "StartCore-VPN: Start already in progress",
+            "StartCore-VPN: Selected profile unavailable",
+            "StartCore-VPN: Service destroyed",
+            "StartCore-Manager: Core started successfully",
+            "StartCore-VPN: Failed to establish VPN interface",
+        )
+        for marker in markers:
+            print(f"Preflight evidence {marker}: {log.count(marker)}")
+        PY
         grep -F 'StartCore-VPN: Selected profile unavailable' "$RUNNER_TEMP/shield-service.log"
         grep -F 'StartCore-VPN: Service destroyed' "$RUNNER_TEMP/shield-service.log"
         if grep -Eq 'StartCore-Manager: Core started successfully|StartCore-VPN: Failed to establish VPN interface' "$RUNNER_TEMP/shield-service.log"; then exit 1; fi
