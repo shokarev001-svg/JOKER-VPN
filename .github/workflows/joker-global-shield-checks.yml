@@ -126,6 +126,9 @@ jobs:
       - name: Verify device acceptance record completeness gate
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_device_evidence_gate.py' -v
+      - name: Verify test archive and initialize device evidence
+        run: |
+          python3 -m unittest discover -s tools/shield -p 'test_device_evidence_bootstrap.py' -v
       - name: Verify adaptive fault evidence classification
         shell: bash
         run: |
