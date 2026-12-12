@@ -157,6 +157,9 @@ jobs:
       - name: Verify actual loopback TCP reachability
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_loopback_probe.py' -v
+      - name: Verify native Xray laboratory fixtures (not native execution)
+        run: |
+          python3 tools/shield/xray_loopback_lab.py --self-test
       - name: Check Android core diagnostic privacy
         run: |
           python3 -m unittest discover -s tools/shield -p 'test_core_diagnostic_privacy.py' -v
