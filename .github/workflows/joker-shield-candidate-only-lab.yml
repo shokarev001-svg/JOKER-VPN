@@ -263,13 +263,16 @@ jobs:
             print(state)
         PY
         # Offline fixture only. Report fixed category counts, never raw native logs.
-        "$adb" logcat -d -s GoLog:V AndroidRuntime:E >"$RUNNER_TEMP/shield-candidate-native.log"
+        "$adb" logcat -d -v brief -s GoLog:V AndroidRuntime:E >"$RUNNER_TEMP/shield-candidate-native.log"
         python3 - "$RUNNER_TEMP/shield-candidate-native.log" <<'PY'
         import sys
         from pathlib import Path
         log = Path(sys.argv[1]).read_text(errors="replace").lower()
         import re
-        native_lines = sum(bool(re.search(r"\b[vdiwef]/golog\s*\(", line)) for line in log.splitlines())
+        pattern = re.compile(r"^[vdiwef]/golog\s*\(\s*\d+\):")
+        assert pattern.search("i/golog   ( 123): synthetic")
+        assert not pattern.search("e/androidruntime( 123): synthetic")
+        native_lines = sum(bool(pattern.search(line)) for line in log.splitlines())
         print(f"candidate native GoLog entries: {native_lines}")
         print(f"candidate native capture populated: {native_lines > 0}")
         for marker in ("failed to find an available destination", "failed to dial",
