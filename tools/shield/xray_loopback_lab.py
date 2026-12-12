@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import signal
 import socket
 import subprocess
 import tempfile
@@ -216,7 +217,7 @@ def run_lab(binary):
         require(primary_client.poll() is not None, "old client stopped")
         require(first.count() == 1 and second.count() == 1, "reserve route")
 
-        start(binary, directory, "primary_restored", server_config(a, primary_user, first.port), stack)
+        restored_server = start(binary, directory, "primary_restored", server_config(a, primary_user, first.port), stack)
         start(binary, directory, "client_restored", client_config(restored, a, primary_user), stack)
         require(request(restored, target, first), "restored primary response")
         require(first.count() == 2 and second.count() == 1, "restored primary route")
@@ -241,17 +242,42 @@ def run_lab(binary):
         require(not request(ca, target, first), "rejected listener unavailable")
         require(first.count() == 2 and second.count() == 1, "rejected replacement no canary traffic")
         # Manual explicit restart on the same local listener proves cleanup.
-        start(binary, directory, "client_after_rejection",
+        final_client = start(binary, directory, "client_after_rejection",
               client_config(ca, a, primary_user), stack)
         require(request(ca, target, first), "explicit restart after rejection")
         require(first.count() == 3 and second.count() == 1, "explicit restart route")
+
+        # A local suspended process models an ambiguous response stall, not
+        # IP blocking or DPI. The listener remains bound and the server has
+        # not exited. Never turn this observation into an outage authorization.
+        def unexpected_replacement():
+            raise LabFailure("assertion_failed", "replacement during ambiguous stall")
+
+        restored_server.send_signal(signal.SIGSTOP)
+        try:
+            require(restored_server.poll() is None, "stalled server still exists")
+            require(not request(ca, target, first), "stalled response unavailable")
+            require(first.count() == 3 and second.count() == 1, "no response during stall")
+            require(replace_lab_client(
+                restored_server, final_client, lambda: False,
+                unexpected_replacement, lambda: False) is None,
+                "ambiguous stall does not authorize replacement")
+            require(final_client.poll() is None, "current client retained")
+        finally:
+            restored_server.send_signal(signal.SIGCONT)
+
+        # A queued request may finish after resume, so only verify a fresh
+        # response and that the original client and reserve route are unchanged.
+        require(request(ca, target, first), "response after server resume")
+        require(final_client.poll() is None and second.count() == 1, "same client after resume")
         return {"result": "PASS", "scope": "native_process_loopback_only",
                 "android_vpn_verified": False, "automatic_switch_verified": False,
                 "lab_client_replacement_verified": True,
                 "cases": ["primary_response", "primary_unavailable",
                           "wrong_uuid_rejected", "reserve_response", "primary_restored",
                           "invalid_replacement_stopped", "rejected_listener_unavailable",
-                          "explicit_restart_after_rejection"]}
+                          "explicit_restart_after_rejection", "ambiguous_stall_detected",
+                          "ambiguous_stall_no_replacement", "same_client_after_resume"]}
 
 
 class FixtureTests(unittest.TestCase):
