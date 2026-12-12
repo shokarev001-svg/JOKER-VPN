@@ -89,6 +89,37 @@ public final class SignedConfigVerifierCheck {
         reject(() -> SignedConfigVerifier.verifyCommitted(key, v, n, v, i, e, new byte[]{9}, sig));
         reject(() -> SignedConfigVerifier.verifyCommitted((RSAPublicKey) other.getPublic(), v, n, v, i, e, p, sig));
         reject(() -> SignedConfigVerifier.verify(key, v, n, v, i, e, p, sig));
+        String digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        String roster = "JOKER-RESERVE-V1\nscope=lab\nnode=a:" + digest + "\nnode=b:" + digest + "\n";
+        byte[] rosterBytes = roster.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        ConfigEnvelopeRecord record = new ConfigEnvelopeRecord(v, i, e, rosterBytes,
+                sign(trusted, v, i, e, rosterBytes));
+        SignedReserveRoster verified = SignedReserveRoster.verify(key, v, n, "lab", record);
+        check(verified.nodes().size() == 2 && digest.equals(verified.nodes().get("a")));
+        check(verified.version == v && verified.expires == e);
+        try { verified.nodes().clear(); throw new AssertionError("Mutable roster"); }
+        catch (UnsupportedOperationException expected) { checks++; }
+        reject(() -> SignedReserveRoster.verify(key, v, n, "other", record));
+        reject(() -> SignedReserveRoster.verify(key, v + 1, n, "lab", record));
+        reject(() -> SignedReserveRoster.verify(key, v, e, "lab", record));
+        reject(() -> SignedReserveRoster.verify((RSAPublicKey) other.getPublic(), v, n, "lab", record));
+        reject(() -> SignedReserveRoster.verify(key, v, n, "lab", new ConfigEnvelopeRecord(
+                v, i, e, roster.replace("node=b:", "node=c:").getBytes(java.nio.charset.StandardCharsets.US_ASCII), record.signature())));
+        for (String invalid : new String[] {
+                roster.replace("node=b:", "node=a:"),
+                roster.replace("node=b:" + digest + "\n", ""),
+                roster.replace("node=b:", "endpoint=b:"),
+                roster.substring(0, roster.length() - 1),
+                roster.replace("scope=lab", "scope=lab\nscope=lab"),
+                roster.replace("node=b:", "node=b!:"),
+                roster.replace(digest, "1234"),
+                roster.replace("\n", "\r\n"),
+                roster + "extra\n"
+        }) {
+            byte[] data = invalid.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            ConfigEnvelopeRecord bad = new ConfigEnvelopeRecord(v, i, e, data, sign(trusted, v, i, e, data));
+            reject(() -> SignedReserveRoster.verify(key, v, n, "lab", bad));
+        }
         System.out.println("SignedConfigVerifier: " + checks + " checks passed");
     }
 }
