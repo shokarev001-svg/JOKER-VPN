@@ -159,7 +159,8 @@ class ShieldNativeCandidateTest {
                     val userB = UUID.randomUUID().toString()
                     val bad = UUID.randomUUID().toString()
                     val config = obj(
-                        "log" to obj("loglevel" to "none"),
+                        // Synthetic loopback only; CI emits fixed diagnostic counts, never raw native logs.
+                        "log" to obj("loglevel" to "debug"),
                         "inbounds" to arr(server("sa", a, userA), server("sb", b, userB),
                             http("pa", pa), http("pb", pb), http("wrong", wrong), http("baseline", baseline)),
                         "outbounds" to arr(obj("tag" to "deny", "protocol" to "blackhole"),
