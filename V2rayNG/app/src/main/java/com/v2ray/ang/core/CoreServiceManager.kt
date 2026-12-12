@@ -190,18 +190,11 @@ object CoreServiceManager {
         LogUtil.i(AppConfig.TAG, "SHIELD_START_STAGE NATIVE_ENTER")
         try {
             coreController.startLoop(result.content, tunFd)
-        } catch (e: Exception) {
-            // Fixed categories only; native exception messages can contain configuration secrets.
-            val reason = when {
-                e.message?.contains("geoip", ignoreCase = true) == true || e.message?.contains("geosite", ignoreCase = true) == true -> "GEO_ASSET"
-                e.message?.contains("address already in use", ignoreCase = true) == true -> "PORT_IN_USE"
-                e.message?.contains("permission denied", ignoreCase = true) == true -> "PERMISSION"
-                e.message?.contains("no such file", ignoreCase = true) == true -> "MISSING_FILE"
-                e is SecurityException -> "SECURITY"
-                else -> "OTHER"
-            }
-            LogUtil.w(AppConfig.TAG, "SHIELD_START_NATIVE_ERROR $reason")
-            throw e
+        } catch (failure: Exception) {
+            // Inspect only locally; never emit the exception text or object.
+            val reason = NativeStartupFailure.classify(failure)
+            LogUtil.w(AppConfig.TAG, "SHIELD_START_NATIVE_ERROR ${reason.name}")
+            throw failure
         }
         LogUtil.i(AppConfig.TAG, "SHIELD_START_STAGE NATIVE_RETURN")
 
