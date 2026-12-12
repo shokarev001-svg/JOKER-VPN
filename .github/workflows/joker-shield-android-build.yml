@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/joker-global-resilience-v1
+      - shield/private-diagnostics-v2
     paths:
       - 'V2rayNG/**'
       - '.github/workflows/joker-shield-android-build.yml'
@@ -11,11 +12,12 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1'
+    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && github.ref == 'refs/heads/shield/private-diagnostics-v2')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
     - name: Require dedicated test signing secrets
+      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1'
       shell: bash
       env:
         SHIELD_KEYSTORE: ${{ secrets.JOKER_SHIELD_TEST_KEYSTORE_B64 }}
@@ -141,6 +143,7 @@ jobs:
         done
         exit 1
     - name: Sign isolated APK with permanent test key
+      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1'
       shell: bash
       env:
         SHIELD_KEYSTORE: ${{ secrets.JOKER_SHIELD_TEST_KEYSTORE_B64 }}
@@ -161,6 +164,7 @@ jobs:
           --ks-pass env:SHIELD_PASSWORD --key-pass env:SHIELD_PASSWORD \
           --out shield-test-output/JOKER-SHIELD-TEST-arm64.apk "${apks[0]}"
     - name: Check APK package and digest
+      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1'
       shell: bash
       run: |
         set -eu
@@ -185,6 +189,7 @@ jobs:
         cat shield-test-output/signing-certificate.txt
         (cd shield-test-output && sha256sum JOKER-SHIELD-TEST-arm64.apk > SHA256SUMS)
     - name: Store isolated test artifact
+      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1'
       uses: actions/upload-artifact@v7
       with:
         name: joker-shield-test-arm64
