@@ -62,5 +62,26 @@ fun main() {
     check(burst.record(start, -1).observedEvents == 0); count++
     val line = ShieldLifecycleObserver.recordDiagnostic(start, ShieldLifecycleObserver.Lockdown.UNKNOWN, 0)
     check("tunnel=UNVERIFIED" in line && "events=1" in line && "PROTECTED" !in line); count++
+    val local = LocalCoreObservation()
+    val token = local.capture()
+    val unknown = LocalCoreObservation.Snapshot(LocalCoreObservation.State.UNKNOWN, null)
+    check(local.snapshot(token, 0) == unknown); count++
+    check(!local.record(token, true, -1)); count++
+    check(local.record(token, true, 100)); count++
+    check(local.snapshot(token, 100).state == LocalCoreObservation.State.CORE_RESPONSE); count++
+    check(local.snapshot(token, 30100).observedAtMs == 100L); count++
+    check(local.snapshot(token, 30101) == unknown); count++
+    check(local.snapshot(token, 99) == unknown); count++
+    check(!local.record(token, false, 99)); count++
+    check(local.record(token, false, 200)); count++
+    check(local.snapshot(token, 200).state == LocalCoreObservation.State.CORE_NO_RESPONSE); count++
+    local.invalidate()
+    check(local.snapshot(token, 200) == unknown); count++
+    check(!local.record(token, true, 201)); count++
+    val fresh = local.capture()
+    check(local.snapshot(fresh, 201) == unknown); count++
+    check(local.record(fresh, true, 201)); count++
+    check(local.snapshot(fresh, 201).state == LocalCoreObservation.State.CORE_RESPONSE); count++
+    check(local.snapshot(token, 201) == unknown); count++
     println("ShieldLifecycleObserver: $count scenarios passed")
 }
