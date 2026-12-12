@@ -166,5 +166,29 @@ fun main() {
     admission.cancel()
     assertion(admission.consume(revoked, due, roster, "lab", 1001, synthetic) == null)
     assertion(admission.consume(admit(), due, roster, "lab", 1001, synthetic)?.contentEquals(synthetic) == true)
+    val bridge = RecoveryDecisionBridge()
+    fun bridgeTicket() = checkNotNull(bridge.issue(recovery, down, ctx, roster, "lab", 1000, synthetic))
+    val currentRecovery = recovery.copy(safety = safe.copy(nowMs = 2000))
+    val currentDown = down.copy(nowMs = 2000)
+    val readyTicket = bridgeTicket()
+    assertion(bridge.consume(readyTicket, currentRecovery, currentDown, due, roster, "lab", 1001, synthetic)?.contentEquals(synthetic) == true)
+    assertion(bridge.consume(readyTicket, currentRecovery, currentDown, due, roster, "lab", 1001, synthetic) == null)
+    assertion(bridge.issue(recovery, down.copy(observations = emptyList()), ctx, roster, "lab", 1000, synthetic) == null)
+    assertion(bridge.issue(recovery, down, ctx.copy(session = 2), roster, "lab", 1000, synthetic) == null)
+    assertion(bridge.issue(recovery, down, ctx.copy(network = 8), roster, "lab", 1000, synthetic) == null)
+    assertion(bridge.issue(recovery, down, ctx.copy(nowMs = 1001), roster, "lab", 1000, synthetic) == null)
+    assertion(bridge.consume(bridgeTicket(), base.copy(safety = safe.copy(nowMs = 2000)),
+        currentDown.copy(local = verified, observations = emptyList()), due, roster, "lab", 1001, synthetic) == null)
+    assertion(bridge.consume(bridgeTicket(), currentRecovery, currentDown.copy(observations = emptyList()),
+        due, roster, "lab", 1001, synthetic) == null)
+    assertion(bridge.consume(bridgeTicket(), currentRecovery, currentDown.copy(local = AdaptiveEvidence.Health.AUTH_REJECTED),
+        due, roster, "lab", 1001, synthetic) == null)
+    assertion(bridge.consume(bridgeTicket(), currentRecovery.copy(failures = 1), currentDown,
+        due, roster, "lab", 1001, synthetic) == null)
+    assertion(bridge.consume(bridgeTicket(), currentRecovery.copy(jitterMs = 100), currentDown,
+        due, roster, "lab", 1001, synthetic) == null)
+    val bridgeCancelled = bridgeTicket()
+    bridge.cancel()
+    assertion(bridge.consume(bridgeCancelled, currentRecovery, currentDown, due, roster, "lab", 1001, synthetic) == null)
     println("ShieldCoordinator: $checks scenarios passed")
 }
