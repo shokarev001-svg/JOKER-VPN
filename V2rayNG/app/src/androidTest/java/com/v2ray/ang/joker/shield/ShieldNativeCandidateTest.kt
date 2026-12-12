@@ -72,32 +72,54 @@ class ShieldNativeCandidateTest {
         override fun close() { socket.close(); worker.join(3000); check(!worker.isAlive) }
     }
 
-    private fun request(proxy: Int, target: Int, token: String): Boolean {
+    private enum class Response { MATCH, CONNECT_FAILED, STATUS_MISSING, STATUS_REJECTED,
+        HEADER_MISSING, LENGTH_MISMATCH, BODY_INCOMPLETE, BODY_MISMATCH, IO_FAILURE }
+    private fun request(proxy: Int, target: Int, token: String): Response {
+        var connected = false
         return try {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(loopback, proxy), 2000)
+                connected = true
                 socket.soTimeout = 3000
                 val req = "GET http://$host:$target/lab HTTP/1.1\r\nHost: $host:$target\r\nConnection: close\r\n\r\n"
                 socket.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
                 val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
-                val status = reader.readLine() ?: return false
-                if (!status.startsWith("HTTP/1.1 200") && !status.startsWith("HTTP/1.0 200")) return false
+                val status = reader.readLine() ?: return Response.STATUS_MISSING
+                if (!status.startsWith("HTTP/1.1 200 ") && !status.startsWith("HTTP/1.0 200 ")) return Response.STATUS_REJECTED
+                var length: Int? = null
                 repeat(32) {
-                    val line = reader.readLine() ?: return false
+                    val line = reader.readLine() ?: return Response.HEADER_MISSING
                     if (line.isEmpty()) {
+                        if (length != token.length) return Response.LENGTH_MISMATCH
                         val buf = CharArray(token.length)
                         var pos = 0
                         while (pos < buf.size) {
                             val n = reader.read(buf, pos, buf.size - pos)
-                            if (n <= 0) return false
+                            if (n <= 0) return Response.BODY_INCOMPLETE
                             pos += n
                         }
-                        return String(buf) == token && reader.read() == -1
+                        // HTTP Content-Length frames the body; EOF is not required.
+                        return if (String(buf) == token) Response.MATCH else Response.BODY_MISMATCH
                     }
+                    if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                        if (length != null) return Response.LENGTH_MISMATCH
+                        length = line.substringAfter(':').trim().toIntOrNull() ?: return Response.LENGTH_MISMATCH
+                    }
+                    if (line.startsWith("Transfer-Encoding:", ignoreCase = true)) return Response.LENGTH_MISMATCH
                 }
-                false
+                Response.HEADER_MISSING
             }
-        } catch (_: IOException) { false }
+        } catch (_: IOException) {
+            if (connected) Response.IO_FAILURE else Response.CONNECT_FAILED
+        }
+    }
+
+    private fun expect(stage: String, expected: Boolean, proxy: Int, target: Int,
+                       primary: Canary, reserve: Canary, token: String) {
+        val result = request(proxy, target, token)
+        val state = "SHIELD_CANDIDATE_LAB stage=$stage result=${result.name} primaryHits=${primary.hits.get()} reserveHits=${reserve.hits.get()}"
+        android.util.Log.i("SHIELD_CANDIDATE_LAB", state)
+        assertEquals(state, expected, result == Response.MATCH)
     }
 
     @Test
@@ -133,12 +155,12 @@ class ShieldNativeCandidateTest {
                     try {
                         core.startLoop(config.toString(), 0)
                         assertTrue("native controller started", core.isRunning)
-                        assertTrue("primary response", request(pa, unused.localPort, primary.token))
+                        expect("PRIMARY", true, pa, unused.localPort, primary, reserve, primary.token)
                         assertEquals(1, primary.hits.get())
                         assertEquals(0, reserve.hits.get())
-                        assertFalse("wrong identity cannot reach reserve", request(wrong, unused.localPort, reserve.token))
+                        expect("WRONG_ID", false, wrong, unused.localPort, primary, reserve, reserve.token)
                         assertEquals(0, reserve.hits.get())
-                        assertTrue("reserve response", request(pb, unused.localPort, reserve.token))
+                        expect("RESERVE", true, pb, unused.localPort, primary, reserve, reserve.token)
                         assertEquals(1, primary.hits.get())
                         assertEquals(1, reserve.hits.get())
                     } finally {
