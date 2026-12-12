@@ -75,3 +75,37 @@ internal class ShieldHealthJournal {
         )
     }
 }
+
+
+/** Bounded local core measurement, deliberately not authenticated tunnel evidence.
+ * Monotonic time and an opaque generation bind observations to one context.
+ * No server identity, address, credential, or raw native error is retained.
+ */
+internal class LocalCoreObservation {
+    enum class State { UNKNOWN, CORE_RESPONSE, CORE_NO_RESPONSE }
+    data class Snapshot(val state: State, val observedAtMs: Long?)
+    private var generation = 0L
+    private var last: Snapshot? = null
+
+    @Synchronized fun capture(): Long = generation
+
+    @Synchronized fun invalidate() {
+        generation++
+        last = null
+    }
+
+    @Synchronized fun record(token: Long, responded: Boolean, nowMs: Long): Boolean {
+        if (token != generation || nowMs < 0 ||
+            last?.observedAtMs?.let { nowMs < it } == true) return false
+        last = Snapshot(if (responded) State.CORE_RESPONSE else State.CORE_NO_RESPONSE, nowMs)
+        return true
+    }
+
+    @Synchronized fun snapshot(token: Long, nowMs: Long): Snapshot {
+        val observation = last ?: return Snapshot(State.UNKNOWN, null)
+        val stamp = observation.observedAtMs ?: return Snapshot(State.UNKNOWN, null)
+        if (token != generation || nowMs < stamp || nowMs - stamp > 30_000L)
+            return Snapshot(State.UNKNOWN, null)
+        return observation
+    }
+}

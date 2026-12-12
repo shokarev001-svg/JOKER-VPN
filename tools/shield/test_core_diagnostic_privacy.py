@@ -94,6 +94,27 @@ class RecoveryCancellationWiringTests(unittest.TestCase):
         self.assertNotIn("shieldRecoveryAdmission.issue(", source)
         self.assertNotIn("shieldRecoveryAdmission.consume(", source)
 
+class LocalCoreObservationWiringTests(unittest.TestCase):
+    def test_only_current_vpn_probe_records_unverified_measurement(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        measure = source.split("private fun measureV2rayDelay(", 1)[1].split("private fun observeShield(", 1)[0]
+        self.assertIn("val observationToken = localCoreObservation.capture()", measure)
+        self.assertIn("probeEpoch.isCurrent(epoch) && getService() === service", measure)
+        self.assertIn("if (service is CoreVpnService)", measure)
+        self.assertIn("localCoreObservation.record(observationToken, time >= 0, now)", measure)
+        self.assertIn("tunnel=UNVERIFIED", measure)
+
+    def test_context_changes_clear_local_observation(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        for start, end in (("var serviceControl:", "fun isRunning()"),
+                           ("fun startCoreLoop(", "private fun doStartCoreLoop"),
+                           ("fun stopCoreLoop()", "private fun startNetworkMonitor"),
+                           ("onTopologyChanged = { available ->", ").also"),
+                           ("private fun reloadCore()", "reloadGate.release()")):
+            block = source.split(start, 1)[1].split(end, 1)[0]
+            self.assertIn("localCoreObservation.invalidate()", block)
+
+
 class ReloadResultGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
