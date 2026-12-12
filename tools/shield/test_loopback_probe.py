@@ -61,14 +61,23 @@ class AuthenticatedLoopbackTests(unittest.TestCase):
                        capture_output=True, check=True, timeout=30)
         cls.server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         cls.server_context.load_cert_chain(cls.cert, key)
+        cls.reserve_cert = Path(directory.name) / "reserve.crt"
+        reserve_key = Path(directory.name) / "reserve.key"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048",
+                        "-nodes", "-days", "1", "-subj", "/CN=reserve.invalid",
+                        "-addext", "subjectAltName=DNS:reserve.invalid",
+                        "-keyout", str(reserve_key), "-out", str(cls.reserve_cert)],
+                       capture_output=True, check=True, timeout=30)
+        cls.reserve_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        cls.reserve_context.load_cert_chain(cls.reserve_cert, reserve_key)
 
-    def serve_once(self, listener):
+    def serve_once(self, listener, context=None):
         listener.settimeout(4)
         raw, _ = listener.accept()
         with raw:
             raw.settimeout(4)
             try:
-                with self.server_context.wrap_socket(raw, server_side=True) as tls:
+                with (context or self.server_context).wrap_socket(raw, server_side=True) as tls:
                     tls.sendall(b"lab-ok\n")
                 return "tls_ok"
             except ssl.SSLError:
@@ -91,6 +100,43 @@ class AuthenticatedLoopbackTests(unittest.TestCase):
                 server = pool.submit(self.serve_once, listener)
                 self.assertEqual(self.request(listener, context, "localhost"), b"lab-ok\n")
                 self.assertEqual(server.result(timeout=6), "tls_ok")
+
+    @staticmethod
+    def drop_handshake(listener):
+        listener.settimeout(4)
+        raw, _ = listener.accept()
+        with raw:
+            raw.shutdown(socket.SHUT_RDWR)
+
+    def test_two_node_authenticated_outage_and_restoration(self):
+        # Both endpoints remain bound throughout the experiment. No network
+        # routing, real VPN credentials, scheduler or production endpoints.
+        primary_client = ssl.create_default_context(cafile=str(self.cert))
+        reserve_client = ssl.create_default_context(cafile=str(self.reserve_cert))
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as primary, \
+                socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserve, \
+                concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            for listener in (primary, reserve):
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(1)
+            first = pool.submit(self.serve_once, primary)
+            self.assertEqual(self.request(primary, primary_client, "localhost"), b"lab-ok\n")
+            self.assertEqual(first.result(timeout=6), "tls_ok")
+            outage = pool.submit(self.drop_handshake, primary)
+            with self.assertRaises((ssl.SSLError, ConnectionError)):
+                self.request(primary, primary_client, "localhost")
+            outage.result(timeout=6)
+            # Reachable TCP is not enough: reject the wrong trust anchor.
+            rejected = pool.submit(self.serve_once, reserve, self.reserve_context)
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                self.request(reserve, primary_client, "reserve.invalid")
+            self.assertEqual(rejected.result(timeout=6), "tls_rejected")
+            verified = pool.submit(self.serve_once, reserve, self.reserve_context)
+            self.assertEqual(self.request(reserve, reserve_client, "reserve.invalid"), b"lab-ok\n")
+            self.assertEqual(verified.result(timeout=6), "tls_ok")
+            restored = pool.submit(self.serve_once, primary)
+            self.assertEqual(self.request(primary, primary_client, "localhost"), b"lab-ok\n")
+            self.assertEqual(restored.result(timeout=6), "tls_ok")
 
     def test_wrong_identity_rejected(self):
         self.assert_rejected(ssl.create_default_context(cafile=str(self.cert)), "wrong.invalid")
