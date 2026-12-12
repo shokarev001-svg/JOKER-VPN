@@ -9,6 +9,8 @@ internal class RecoveryDecisionBridge {
     private val admission = SignedRecoveryAdmission()
     private val results = CandidateVerificationResultGate()
     private var activeTrial: CandidateVerificationResultGate.Trial? = null
+    private var activeRoster: SignedReserveRoster? = null
+    private var trialTrustedNow: Long = 0
 
     class Verification internal constructor(val trial: CandidateVerificationResultGate.Trial, val profile: ByteArray)
     private var pending: RecoveryAttemptGate.Ticket? = null
@@ -74,22 +76,43 @@ internal class RecoveryDecisionBridge {
             return null
         }
         activeTrial = trial
+        activeRoster = roster
+        trialTrustedNow = trustedNow
         // Caller owns the defensive profile copy and must clear it after use.
         return Verification(trial, bytes)
     }
 
     @Synchronized fun completeVerification(
         trial: CandidateVerificationResultGate.Trial, context: RecoveryAttemptGate.Context,
-        node: String, measuredAtMs: Long, outcome: CandidateVerificationResultGate.Outcome
+        node: String, measuredAtMs: Long, outcome: CandidateVerificationResultGate.Outcome,
+        roster: SignedReserveRoster, scope: String, trustedNow: Long, profile: ByteArray
     ): CandidateVerificationResultGate.Result {
         if (activeTrial !== trial) return CandidateVerificationResultGate.Result.STALE
+        val sameRoster = activeRoster === roster
+        val timeNotReversed = trustedNow >= trialTrustedNow
         activeTrial = null
+        activeRoster = null
+        trialTrustedNow = 0
+        if (!sameRoster || !timeNotReversed) {
+            results.cancel()
+            return CandidateVerificationResultGate.Result.STALE
+        }
+        try {
+            // Require the current independently supplied signed profile again.
+            // Never retain an extra credential copy after this check.
+            roster.verifyProfile(trial.ticket.candidate, profile, context.configuration, trustedNow, scope).fill(0)
+        } catch (_: java.security.GeneralSecurityException) {
+            results.cancel()
+            return CandidateVerificationResultGate.Result.STALE
+        }
         return results.complete(trial, context, node, measuredAtMs, outcome)
     }
 
     @Synchronized fun cancel() {
         pending = null
         activeTrial = null
+        activeRoster = null
+        trialTrustedNow = 0
         admission.cancel()
         results.cancel()
     }

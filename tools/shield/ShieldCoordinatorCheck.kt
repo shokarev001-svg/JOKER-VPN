@@ -195,6 +195,11 @@ fun main() {
     val outcome = CandidateVerificationResultGate.Outcome.AUTHENTICATED_RESPONSE
     val acceptedResult = CandidateVerificationResultGate.Result.ACCEPTED_FOR_REVIEW
     val staleResult = CandidateVerificationResultGate.Result.STALE
+    fun complete(trial: CandidateVerificationResultGate.Trial, context: RecoveryAttemptGate.Context,
+                 node: String, measured: Long, result: CandidateVerificationResultGate.Outcome,
+                 signedRoster: SignedReserveRoster = roster, scope: String = "lab",
+                 trustedNow: Long = 1001, profile: ByteArray = synthetic): CandidateVerificationResultGate.Result =
+        bridge.completeVerification(trial, context, node, measured, result, signedRoster, scope, trustedNow, profile)
     fun trial(): CandidateVerificationResultGate.Trial {
         val t = bridgeTicket()
         val v = checkNotNull(bridge.beginVerification(t, currentRecovery, currentDown, due, roster, "lab", 1001, synthetic))
@@ -216,34 +221,43 @@ fun main() {
         currentDown, due.copy(authorizedNodes = mutableTrialNodes), roster, "lab", 1001, synthetic))
     mutableVerification.profile.fill(0)
     mutableTrialNodes.add("c")
-    assertion(bridge.completeVerification(mutableVerification.trial,
+    assertion(complete(mutableVerification.trial,
         due.copy(authorizedNodes = mutableTrialNodes), "b", 2000, outcome) == staleResult)
+    for (trusted in listOf(1000L, 1060L, 1061L)) {
+        val expiredOrReversed = trial()
+        assertion(complete(expiredOrReversed, due, "b", 2000, outcome, trustedNow = trusted) == staleResult)
+        assertion(complete(expiredOrReversed, due, "b", 2000, outcome) == staleResult)
+    }
+    assertion(complete(trial(), due, "b", 2000, outcome, scope = "other") == staleResult)
+    assertion(complete(trial(), due, "b", 2000, outcome, signedRoster = roster()) == staleResult)
+    assertion(complete(trial(), due, "b", 2000, outcome, profile = byteArrayOf(0)) == staleResult)
+    assertion(complete(trial(), due, "b", 2000, outcome, trustedNow = 1059) == acceptedResult)
     val goodTrial = trial()
-    assertion(bridge.completeVerification(goodTrial, due.copy(nowMs = 2100), "b", 2050, outcome) == acceptedResult)
-    assertion(bridge.completeVerification(goodTrial, due, "b", 2000, outcome) == staleResult)
+    assertion(complete(goodTrial, due.copy(nowMs = 2100), "b", 2050, outcome) == acceptedResult)
+    assertion(complete(goodTrial, due, "b", 2000, outcome) == staleResult)
     for (changed in listOf(due.copy(session = 2), due.copy(network = 8),
         due.copy(configuration = 10), due.copy(wantsVpn = false),
         due.copy(lockdown = false), due.copy(networkAvailable = false),
         due.copy(authorizedNodes = setOf("a")), due.copy(authorizedNodes = setOf("a", "b", "c")), due.copy(nowMs = 12000))) {
-        assertion(bridge.completeVerification(trial(), changed, "b", 2000, outcome) == staleResult)
+        assertion(complete(trial(), changed, "b", 2000, outcome) == staleResult)
     }
-    assertion(bridge.completeVerification(trial(), due, "a", 2000, outcome) == staleResult)
-    assertion(bridge.completeVerification(trial(), due, "b", 1999, outcome) == staleResult)
-    assertion(bridge.completeVerification(trial(), due, "b", 2001, outcome) == staleResult)
+    assertion(complete(trial(), due, "a", 2000, outcome) == staleResult)
+    assertion(complete(trial(), due, "b", 1999, outcome) == staleResult)
+    assertion(complete(trial(), due, "b", 2001, outcome) == staleResult)
     for (negative in CandidateVerificationResultGate.Outcome.entries.filter { it != outcome }) {
-        assertion(bridge.completeVerification(trial(), due, "b", 2000, negative) == CandidateVerificationResultGate.Result.REJECTED)
+        assertion(complete(trial(), due, "b", 2000, negative) == CandidateVerificationResultGate.Result.REJECTED)
     }
     val cancelledTrial = trial()
     bridge.cancel()
-    assertion(bridge.completeVerification(cancelledTrial, due, "b", 2000, outcome) == staleResult)
+    assertion(complete(cancelledTrial, due, "b", 2000, outcome) == staleResult)
     val oneUse = bridgeTicket()
     val verification = checkNotNull(bridge.beginVerification(oneUse, currentRecovery, currentDown, due, roster, "lab", 1001, synthetic))
     verification.profile.fill(0)
     assertion(bridge.issue(recovery, down, ctx, roster, "lab", 1000, synthetic) == null)
-    assertion(bridge.completeVerification(verification.trial, due, "b", 2000, outcome) == acceptedResult)
+    assertion(complete(verification.trial, due, "b", 2000, outcome) == acceptedResult)
     assertion(bridge.beginVerification(oneUse, currentRecovery, currentDown, due, roster, "lab", 1001, synthetic) == null)
     val nextTrial = trial()
-    assertion(bridge.completeVerification(verification.trial, due, "b", 2000, outcome) == staleResult)
-    assertion(bridge.completeVerification(nextTrial, due, "b", 2000, outcome) == acceptedResult)
+    assertion(complete(verification.trial, due, "b", 2000, outcome) == staleResult)
+    assertion(complete(nextTrial, due, "b", 2000, outcome) == acceptedResult)
     println("ShieldCoordinator: $checks scenarios passed")
 }
