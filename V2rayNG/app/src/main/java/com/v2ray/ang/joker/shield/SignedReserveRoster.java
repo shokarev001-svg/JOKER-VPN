@@ -3,6 +3,7 @@ package com.v2ray.ang.joker.shield;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.security.interfaces.RSAPublicKey;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -15,16 +16,44 @@ import java.util.Map;
  * exact authenticated profile bytes before any future runtime use.
  */
 public final class SignedReserveRoster {
-    public final long version, expires;
+    public final long version, issued, expires;
     private final Map<String, String> nodes;
+    private final String scope;
 
-    private SignedReserveRoster(long version, long expires, Map<String, String> nodes) {
+    private SignedReserveRoster(long version, long issued, long expires, String scope, Map<String, String> nodes) {
         this.version = version;
+        this.issued = issued;
+        this.scope = scope;
         this.expires = expires;
         this.nodes = Collections.unmodifiableMap(new LinkedHashMap<>(nodes));
     }
 
     public Map<String, String> nodes() { return nodes; }
+
+    /**
+     * Return a defensive copy of the exact profile bytes covered by the signed
+     * digest. No parsing, endpoint authentication, installation or routing.
+     * Caller must recheck independent version, time and scope at use.
+     */
+    public byte[] verifyProfile(String node, byte[] profile, long committedVersion,
+            long now, String expectedScope) throws GeneralSecurityException {
+        if (committedVersion != version || now < issued || now >= expires ||
+                !scope.equals(expectedScope) || node == null ||
+                profile == null || profile.length == 0 || profile.length > 262144)
+            throw new GeneralSecurityException("Invalid profile context");
+        String expected = nodes.get(node);
+        if (expected == null) throw new GeneralSecurityException("Unknown node");
+        byte[] snapshot = profile.clone();
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(snapshot);
+        byte[] expectedBytes = new byte[32];
+        for (int i = 0; i < expectedBytes.length; i++) {
+            expectedBytes[i] = (byte) Integer.parseInt(expected.substring(2*i, 2*i+2), 16);
+        }
+        if (!MessageDigest.isEqual(digest, expectedBytes))
+            throw new GeneralSecurityException("Profile integrity mismatch");
+        return snapshot;
+    }
+
 
     public static SignedReserveRoster verify(RSAPublicKey key, long committedVersion,
             long now, String expectedScope, ConfigEnvelopeRecord record)
@@ -53,6 +82,6 @@ public final class SignedReserveRoster {
             if (nodes.put(pair[0], pair[1]) != null)
                 throw new GeneralSecurityException("Duplicate node");
         }
-        return new SignedReserveRoster(record.version, record.expires, nodes);
+        return new SignedReserveRoster(record.version, record.issued, record.expires, expectedScope, nodes);
     }
 }
