@@ -4,6 +4,7 @@ on:
     branches:
       - feature/joker-global-resilience-v1
       - shield/private-diagnostics-v2
+      - shield/android-emulator-smoke
     paths:
       - 'V2rayNG/**'
       - '.github/workflows/joker-shield-android-build.yml'
@@ -12,7 +13,7 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && github.ref == 'refs/heads/shield/private-diagnostics-v2')
+    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-emulator-smoke'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -104,15 +105,18 @@ jobs:
       env:
         JOKER_ACTIVATION_URL: ""
         JOKER_SUPPORT_ENABLED: "false"
+        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-emulator-smoke' }}
       run: |
         set -eu
         python3 - <<'PY'
+        import os
         from pathlib import Path
         p = Path("app/build.gradle.kts")
         s = p.read_text()
         marker = "    buildTypes {"
         assert s.count(marker) == 1
-        s = s.replace(marker, marker + '\n        debug { applicationIdSuffix = ".shieldtest.stable"; versionNameSuffix = "-shield-test" }', 1)
+        suffix = ".shieldtest.emulator" if os.environ["SHIELD_EMULATOR"] == "true" else ".shieldtest.stable"
+        s = s.replace(marker, marker + '\n        debug { applicationIdSuffix = "' + suffix + '"; versionNameSuffix = "-shield-test" }', 1)
         p.write_text(s)
         labels = Path("app/src/main/res/values/strings.xml")
         old = '<string name="app_name" translatable="false">JOKER VPN</string>'
@@ -126,8 +130,10 @@ jobs:
         # Never retry signing, or ignore actual source compilation errors.
         log="$(mktemp)"
         trap 'rm -f "$log"' EXIT
+        abi=arm64-v8a
+        if [ "$SHIELD_EMULATOR" = true ]; then abi=x86_64; fi
         for attempt in 1 2; do
-          if ./gradlew --no-daemon :app:assemblePlaystoreDebug -PABI_FILTERS=arm64-v8a >"$log" 2>&1; then
+          if ./gradlew --no-daemon :app:assemblePlaystoreDebug -PABI_FILTERS="$abi" >"$log" 2>&1; then
             cat "$log"
             exit 0
           else
@@ -196,3 +202,63 @@ jobs:
         path: shield-test-output/
         if-no-files-found: error
         retention-days: 7
+
+    - name: Run fresh install Android emulator smoke test
+      if: github.ref == 'refs/heads/shield/android-emulator-smoke'
+      shell: bash
+      run: |
+        set -euo pipefail
+        test -c /dev/kvm
+        sudo chmod 666 /dev/kvm
+        sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+        "$sdk/sdkmanager" --install "emulator" "system-images;android-35;google_apis;x86_64"
+        echo no | "$sdk/avdmanager" create avd --name shield_smoke --package "system-images;android-35;google_apis;x86_64" --force
+        adb="$ANDROID_HOME/platform-tools/adb"
+        "$ANDROID_HOME/emulator/emulator" -avd shield_smoke -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data >"$RUNNER_TEMP/shield-emulator.log" 2>&1 &
+        emulator_pid=$!
+        trap '"$adb" emu kill >/dev/null 2>&1 || true; kill "$emulator_pid" 2>/dev/null || true' EXIT
+        timeout 180 "$adb" wait-for-device
+        for attempt in $(seq 1 90); do
+          if [ "$("$adb" shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; then break; fi
+          sleep 2
+        done
+        test "$("$adb" shell getprop sys.boot_completed | tr -d "\r")" = 1
+        "$adb" shell cmd connectivity airplane-mode enable
+        "$adb" shell svc wifi disable
+        "$adb" shell svc data disable
+        "$adb" shell input keyevent 82
+        "$adb" shell wm size 1080x2400
+        "$adb" shell wm density 360
+        mapfile -t apks < <(find V2rayNG/app/build/outputs/apk/playstore/debug -type f -name '*.apk')
+        test "${#apks[@]}" -eq 1
+        apk="${apks[0]}"
+        "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" >"$RUNNER_TEMP/shield-badging.txt"
+        grep -F "package: name='com.joker.vpn.shieldtest.emulator'" "$RUNNER_TEMP/shield-badging.txt"
+        grep -F "native-code: 'x86_64'" "$RUNNER_TEMP/shield-badging.txt"
+        package=com.joker.vpn.shieldtest.emulator
+        "$adb" install -g "$apk"
+        "$adb" shell am start -W -n "$package/com.v2ray.ang.ui.main.MainActivity"
+        for attempt in $(seq 1 5); do
+          sleep 3
+          if "$adb" shell uiautomator dump /sdcard/shield-smoke.xml >/dev/null &&
+             "$adb" pull /sdcard/shield-smoke.xml "$RUNNER_TEMP/shield-smoke.xml" >/dev/null &&
+             python3 - "$RUNNER_TEMP/shield-smoke.xml" <<'PY'
+        import sys
+        import xml.etree.ElementTree as ET
+        nodes = list(ET.parse(sys.argv[1]).iter("node"))
+        own = [n for n in nodes if n.get("package") == "com.joker.vpn.shieldtest.emulator"]
+        assert any(n.get("text") == "Select a config" for n in own), "fresh profile state not visible"
+        checks = [n for n in own if n.get("text") == "Check connectivity"]
+        assert checks and all(n.get("enabled") == "false" for n in checks), "connection test not disabled"
+        PY
+          then break; fi
+          test "$attempt" -lt 5
+        done
+        "$adb" shell pidof "$package" >/dev/null
+        if "$adb" shell pidof "$package:daemon" | grep -q '[0-9]'; then
+          echo "Unexpected daemon process on empty profile launch"
+          exit 1
+        fi
+        "$adb" shell am force-stop "$package"
+        "$adb" uninstall "$package"
+        echo '{"result":"PASS","scope":"android_emulator_fresh_install_no_profile","api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
