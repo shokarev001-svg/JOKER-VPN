@@ -190,5 +190,32 @@ fun main() {
     val bridgeCancelled = bridgeTicket()
     bridge.cancel()
     assertion(bridge.consume(bridgeCancelled, currentRecovery, currentDown, due, roster, "lab", 1001, synthetic) == null)
+    val results = CandidateVerificationResultGate()
+    val outcome = CandidateVerificationResultGate.Outcome.AUTHENTICATED_RESPONSE
+    val acceptedResult = CandidateVerificationResultGate.Result.ACCEPTED_FOR_REVIEW
+    val staleResult = CandidateVerificationResultGate.Result.STALE
+    fun trial(): CandidateVerificationResultGate.Trial {
+        val t = bridgeTicket()
+        assertion(bridge.consume(t, currentRecovery, currentDown, due, roster, "lab", 1001, synthetic) != null)
+        return checkNotNull(results.begin(t, due))
+    }
+    val goodTrial = trial()
+    assertion(results.complete(goodTrial, due.copy(nowMs = 2100), "b", 2050, outcome) == acceptedResult)
+    assertion(results.complete(goodTrial, due, "b", 2000, outcome) == staleResult)
+    for (changed in listOf(due.copy(session = 2), due.copy(network = 8),
+        due.copy(configuration = 10), due.copy(wantsVpn = false),
+        due.copy(lockdown = false), due.copy(networkAvailable = false),
+        due.copy(authorizedNodes = setOf("a")), due.copy(nowMs = 12000))) {
+        assertion(results.complete(trial(), changed, "b", 2000, outcome) == staleResult)
+    }
+    assertion(results.complete(trial(), due, "a", 2000, outcome) == staleResult)
+    assertion(results.complete(trial(), due, "b", 1999, outcome) == staleResult)
+    assertion(results.complete(trial(), due, "b", 2001, outcome) == staleResult)
+    for (negative in CandidateVerificationResultGate.Outcome.entries.filter { it != outcome }) {
+        assertion(results.complete(trial(), due, "b", 2000, negative) == CandidateVerificationResultGate.Result.REJECTED)
+    }
+    val cancelledTrial = trial()
+    results.cancel()
+    assertion(results.complete(cancelledTrial, due, "b", 2000, outcome) == staleResult)
     println("ShieldCoordinator: $checks scenarios passed")
 }
