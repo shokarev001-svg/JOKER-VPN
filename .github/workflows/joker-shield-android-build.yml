@@ -4,7 +4,7 @@ on:
     branches:
       - feature/joker-global-resilience-v1
       - shield/private-diagnostics-v2
-      - shield/android-combined-security-suite
+      - shield/android-service-preflight-lab
     paths:
       - 'V2rayNG/**'
       - '.github/workflows/joker-shield-android-build.yml'
@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-combined-security-suite'))
+    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-service-preflight-lab'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -105,7 +105,7 @@ jobs:
       env:
         JOKER_ACTIVATION_URL: ""
         JOKER_SUPPORT_ENABLED: "false"
-        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-combined-security-suite' }}
+        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-service-preflight-lab' }}
       run: |
         set -eu
         python3 - <<'PY'
@@ -203,8 +203,8 @@ jobs:
         if-no-files-found: error
         retention-days: 7
 
-    - name: Run combined Android security instrumentation suite
-      if: github.ref == 'refs/heads/shield/android-combined-security-suite'
+    - name: Run Android security and service preflight instrumentation
+      if: github.ref == 'refs/heads/shield/android-service-preflight-lab'
       shell: bash
       run: |
         set -euo pipefail
@@ -328,6 +328,21 @@ jobs:
           exit 1
         fi
         "$adb" shell am force-stop "$package"
+        # Provision consent only inside this fresh offline CI emulator.
+        test "$ANDROID_SERIAL" = emulator-5554
+        test "$package" = com.joker.vpn.shieldtest.emulator
+        test "$("$adb" shell getprop ro.kernel.qemu | tr -d "\r")" = 1
+        "$adb" shell cmd appops set "$package" ACTIVATE_VPN allow
+        "$adb" logcat -c
+        timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.joker.shield.ShieldServicePreflightTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-service-instrumentation.txt"
+        grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-service-instrumentation.txt"
+        if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-service-instrumentation.txt"; then exit 1; fi
+        "$adb" logcat -d -s "$package:V" >"$RUNNER_TEMP/shield-service.log"
+        grep -F 'StartCore-VPN: Selected profile unavailable' "$RUNNER_TEMP/shield-service.log"
+        grep -F 'StartCore-VPN: Service destroyed' "$RUNNER_TEMP/shield-service.log"
+        if grep -Eq 'StartCore-Manager: Core started successfully|StartCore-VPN: Failed to establish VPN interface' "$RUNNER_TEMP/shield-service.log"; then exit 1; fi
+        "$adb" shell am force-stop "$package"
+        "$adb" shell cmd appops set "$package" ACTIVATE_VPN default
         "$adb" uninstall "$package.test"
         "$adb" uninstall "$package"
-        echo '{"result":"PASS","scope":"android_emulator_combined_fresh_install_and_keystore","instrumentation_cases":2,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
+        echo '{"result":"PASS","scope":"android_emulator_ui_keystore_service_preflight","instrumentation_cases":3,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
