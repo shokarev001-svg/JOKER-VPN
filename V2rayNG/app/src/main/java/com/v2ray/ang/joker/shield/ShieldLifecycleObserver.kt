@@ -101,6 +101,13 @@ internal class LocalCoreObservation {
         return true
     }
 
+    /** Do not refresh old measurements because delivery or metadata lookup was delayed. */
+    @Synchronized fun recordFresh(token: Long, responded: Boolean, measuredAtMs: Long, deliveredAtMs: Long): Boolean {
+        if (measuredAtMs < 0 || deliveredAtMs < measuredAtMs || deliveredAtMs - measuredAtMs > 30_000L)
+            return false
+        return record(token, responded, measuredAtMs)
+    }
+
     @Synchronized fun snapshot(token: Long, nowMs: Long): Snapshot {
         val observation = last ?: return Snapshot(State.UNKNOWN, null)
         val stamp = observation.observedAtMs ?: return Snapshot(State.UNKNOWN, null)
