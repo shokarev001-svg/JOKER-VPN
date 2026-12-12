@@ -301,11 +301,14 @@ object CoreServiceManager {
             coreController.stopLoop()
             if (!stillCurrent()) return false
             launchCore(service, tunFd, guid, isReload = true)
+            // Never report a completed reload for a revoked or superseded session.
+            if (!stillCurrent() || !isRunning()) return false
 
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_SUCCEEDED)
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
             true
         } catch (e: Exception) {
+            if (!stillCurrent()) return false
             val message = "Failed to reload VPN core"
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_FAILED)
             LogUtil.e(AppConfig.TAG, "StartCore-Manager: $message")
