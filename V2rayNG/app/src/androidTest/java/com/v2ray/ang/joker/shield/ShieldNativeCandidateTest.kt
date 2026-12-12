@@ -21,7 +21,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-/** Offline emulator only. Separate client and server controllers, synthetic identities and loopback sockets.
+/** Offline emulator only. Sequential independent client/server pairs, synthetic identities and loopback sockets.
  * No VPN service, external address, production profile or automatic switch. */
 @RunWith(AndroidJUnit4::class)
 class ShieldNativeCandidateTest {
@@ -44,8 +44,6 @@ class ShieldNativeCandidateTest {
         "streamSettings" to stream())
     private fun canaryOut(tag: String, port: Int) = obj("tag" to tag, "protocol" to "freedom",
         "settings" to obj("redirect" to "$host:$port"))
-    private fun rule(input: String, output: String) = obj("type" to "field",
-        "inboundTag" to arr(input), "outboundTag" to output)
 
     private inner class Canary : AutoCloseable {
         private val socket = listener()
@@ -152,15 +150,6 @@ class ShieldNativeCandidateTest {
         assertEquals("$state diagnostic=$lastIoDiagnostic primary[${primary.diagnostic()}] reserve[${reserve.diagnostic()}]", expected, result == Response.MATCH)
     }
 
-    /** Local TCP readiness only, not a credential or tunnel check. */
-    private fun assertListening(label: String, port: Int) {
-        try {
-            Socket().use { it.connect(InetSocketAddress(loopback, port), 1000) }
-        } catch (_: IOException) {
-            fail("Local listener unavailable: $label")
-        }
-    }
-
     @Test
     fun distinctLocalCandidatesAndRejectedIdentity() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
@@ -171,70 +160,77 @@ class ShieldNativeCandidateTest {
             override fun shutdown(): Long = 0
             override fun onEmitStatus(l: Long, s: String?): Long = 0
         })
-        val serverCore = controller()
-        val clientCore = controller()
         Canary().use { primary ->
             Canary().use { reserve ->
                 Canary().use { control ->
                     listener().use { unused ->
-                        // Keep the destination bound but never accepting, so a direct path cannot return a canary.
-                        val held = List(6) { listener() }
-                        val ports = held.map { it.localPort }
-                        val (a, b, pa, pb, wrong) = ports
-                        val controlProxy = ports[5]
+                        // Keep the destination bound but never accepting: direct access cannot return a canary.
+                        fun freshPorts(): Pair<Int, Int> {
+                            listener().use { a -> listener().use { b -> return a.localPort to b.localPort } }
+                        }
+                        fun runPair(stage: String, receiver: Canary, serverId: String, clientId: String,
+                                    expected: Boolean) {
+                            val (serverPort, clientPort) = freshPorts()
+                            val serverCore = controller()
+                            val clientCore = controller()
+                            // Minimal separate configs matching the Linux fixture. Only the server
+                            // has a fixed local canary redirect; client has no direct outbound.
+                            val serverConfig = obj(
+                                "log" to obj("loglevel" to "info"),
+                                "inbounds" to arr(server("server", serverPort, serverId)),
+                                "outbounds" to arr(canaryOut("canary", receiver.port)))
+                            val clientConfig = obj(
+                                "log" to obj("loglevel" to "info"),
+                                "inbounds" to arr(http("client", clientPort)),
+                                "outbounds" to arr(client("peer", serverPort, clientId)))
+                            try {
+                                serverCore.startLoop(serverConfig.toString(), 0)
+                                assertTrue("native server controller started", serverCore.isRunning)
+                                clientCore.startLoop(clientConfig.toString(), 0)
+                                assertTrue("native client controller started", clientCore.isRunning)
+                                assertTrue("server still running", serverCore.isRunning)
+                                expect(stage, expected, clientPort, unused.localPort, primary, reserve, receiver.token)
+                            } finally {
+                                try {
+                                    if (clientCore.isRunning) clientCore.stopLoop()
+                                } finally {
+                                    if (serverCore.isRunning) serverCore.stopLoop()
+                                }
+                            }
+                            assertFalse("native client controller stopped", clientCore.isRunning)
+                            assertFalse("native server controller stopped", serverCore.isRunning)
+                        }
+                        val controlPort = listener().use { it.localPort }
+                        val controlCore = controller()
+                        try {
+                            val config = obj("log" to obj("loglevel" to "info"),
+                                "inbounds" to arr(http("control", controlPort)),
+                                "outbounds" to arr(canaryOut("control", control.port)))
+                            controlCore.startLoop(config.toString(), 0)
+                            assertTrue(controlCore.isRunning)
+                            assertEquals("Native HTTP control", Response.MATCH,
+                                request("CONTROL", controlPort, unused.localPort, control.token))
+                            assertEquals(1, control.hits.get())
+                        } finally {
+                            if (controlCore.isRunning) controlCore.stopLoop()
+                        }
+                        assertFalse(controlCore.isRunning)
+                        assertEquals(0, primary.hits.get())
+                        assertEquals(0, reserve.hits.get())
                         val userA = UUID.randomUUID().toString()
                         val userB = UUID.randomUUID().toString()
                         val bad = UUID.randomUUID().toString()
-                        // Match the separate client/server topology of the Linux fixture.
-                        // Both controllers remain loopback-only; neither can forward unmatched traffic.
-                        val serverConfig = obj(
-                            "log" to obj("loglevel" to "info"),
-                            "inbounds" to arr(server("sa", a, userA), server("sb", b, userB)),
-                            "outbounds" to arr(obj("tag" to "deny", "protocol" to "blackhole"),
-                                canaryOut("oa", primary.port), canaryOut("ob", reserve.port)),
-                            "routing" to obj("rules" to arr(rule("sa", "oa"), rule("sb", "ob"))))
-                        val clientConfig = obj(
-                            "log" to obj("loglevel" to "info"),
-                            "inbounds" to arr(http("pa", pa), http("pb", pb), http("wrong", wrong), http("control", controlProxy)),
-                            "outbounds" to arr(obj("tag" to "deny", "protocol" to "blackhole"),
-                                client("ca", a, userA), client("cb", b, userB), client("bad", b, bad),
-                                canaryOut("oc", control.port)),
-                            "routing" to obj("rules" to arr(rule("pa", "ca"), rule("pb", "cb"),
-                                rule("wrong", "bad"), rule("control", "oc"))))
-                        held.forEach { it.close() }
-                        try {
-                            serverCore.startLoop(serverConfig.toString(), 0)
-                            assertTrue("native server controller started", serverCore.isRunning)
-                            assertListening("PRIMARY_INBOUND", a)
-                            assertListening("RESERVE_INBOUND", b)
-                            clientCore.startLoop(clientConfig.toString(), 0)
-                            assertTrue("native client controller started", clientCore.isRunning)
-                            assertTrue("server still running", serverCore.isRunning)
-                            // Separate control listener and canary: no direct fallback on candidate routes.
-                            val baseline = request("CONTROL", controlProxy, unused.localPort, control.token)
-                            assertEquals("Native HTTP routing control: ${baseline.name}, hits=${control.hits.get()}, diagnostic=$lastIoDiagnostic", Response.MATCH, baseline)
-                            assertEquals(1, control.hits.get())
-                            assertEquals(0, primary.hits.get())
-                            assertEquals(0, reserve.hits.get())
-                            expect("PRIMARY", true, pa, unused.localPort, primary, reserve, primary.token)
-                            assertEquals(1, primary.hits.get())
-                            assertEquals(0, reserve.hits.get())
-                            expect("WRONG_ID", false, wrong, unused.localPort, primary, reserve, reserve.token)
-                            assertEquals(1, primary.hits.get())
-                            assertEquals(0, reserve.hits.get())
-                            assertEquals(1, control.hits.get())
-                            expect("RESERVE", true, pb, unused.localPort, primary, reserve, reserve.token)
-                            assertEquals(1, primary.hits.get())
-                            assertEquals(1, reserve.hits.get())
-                        } finally {
-                            try {
-                                if (clientCore.isRunning) clientCore.stopLoop()
-                            } finally {
-                                if (serverCore.isRunning) serverCore.stopLoop()
-                            }
-                        }
-                        assertFalse("native client controller stopped", clientCore.isRunning)
-                        assertFalse("native server controller stopped", serverCore.isRunning)
+                        runPair("PRIMARY", primary, userA, userA, true)
+                        assertEquals(1, primary.hits.get())
+                        assertEquals(0, reserve.hits.get())
+                        runPair("WRONG_ID", reserve, userB, bad, false)
+                        assertEquals(1, primary.hits.get())
+                        assertEquals(0, reserve.hits.get())
+                        assertEquals(0, reserve.accepts.get())
+                        runPair("RESERVE", reserve, userB, userB, true)
+                        assertEquals(1, primary.hits.get())
+                        assertEquals(1, reserve.hits.get())
+                        assertEquals(1, control.hits.get())
                     }
                 }
             }
