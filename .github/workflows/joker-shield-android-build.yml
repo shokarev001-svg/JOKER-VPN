@@ -4,7 +4,7 @@ on:
     branches:
       - feature/joker-global-resilience-v1
       - shield/private-diagnostics-v2
-      - shield/android-service-preflight-lab
+      - shield/android-duplicate-start-lab
     paths:
       - 'V2rayNG/**'
       - '.github/workflows/joker-shield-android-build.yml'
@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-service-preflight-lab'))
+    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-duplicate-start-lab'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -105,7 +105,7 @@ jobs:
       env:
         JOKER_ACTIVATION_URL: ""
         JOKER_SUPPORT_ENABLED: "false"
-        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-service-preflight-lab' }}
+        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-duplicate-start-lab' }}
       run: |
         set -eu
         python3 - <<'PY'
@@ -203,8 +203,8 @@ jobs:
         if-no-files-found: error
         retention-days: 7
 
-    - name: Run Android security and service preflight instrumentation
-      if: github.ref == 'refs/heads/shield/android-service-preflight-lab'
+    - name: Run Android security and duplicate start instrumentation
+      if: github.ref == 'refs/heads/shield/android-duplicate-start-lab'
       shell: bash
       run: |
         set -euo pipefail
@@ -342,7 +342,18 @@ jobs:
         grep -F 'StartCore-VPN: Service destroyed' "$RUNNER_TEMP/shield-service.log"
         if grep -Eq 'StartCore-Manager: Core started successfully|StartCore-VPN: Failed to establish VPN interface' "$RUNNER_TEMP/shield-service.log"; then exit 1; fi
         "$adb" shell am force-stop "$package"
+        "$adb" logcat -c
+        timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.joker.shield.ShieldDuplicateStartTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-duplicate-start.txt"
+        grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-duplicate-start.txt"
+        if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-duplicate-start.txt"; then exit 1; fi
+        "$adb" logcat -d -s "$package:V" >"$RUNNER_TEMP/shield-duplicate-start.log"
+        test "$(grep -Fc 'StartCore-Manager: Core started successfully' "$RUNNER_TEMP/shield-duplicate-start.log")" -eq 1
+        test "$(grep -Fc 'StartCore-VPN: Active core start retained' "$RUNNER_TEMP/shield-duplicate-start.log")" -eq 1
+        test "$(grep -Fc 'StartCore-VPN: Service destroyed' "$RUNNER_TEMP/shield-duplicate-start.log")" -eq 1
+        if grep -Eq 'Failed to start VPN core|Failed to stop V2Ray loop|Failed to establish VPN interface' "$RUNNER_TEMP/shield-duplicate-start.log"; then exit 1; fi
+        echo "Duplicate system start retained active core"
+        "$adb" shell am force-stop "$package"
         "$adb" shell cmd appops set "$package" ACTIVATE_VPN default
         "$adb" uninstall "$package.test"
         "$adb" uninstall "$package"
-        echo '{"result":"PASS","scope":"android_emulator_ui_keystore_service_preflight","instrumentation_cases":3,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
+        echo '{"result":"PASS","scope":"android_emulator_ui_keystore_service_duplicate_start","instrumentation_cases":4,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
