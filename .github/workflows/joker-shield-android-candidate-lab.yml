@@ -477,7 +477,20 @@ jobs:
         "$adb" shell cmd appops set "$package" ACTIVATE_VPN default
         "$adb" shell am force-stop "$package"
         "$adb" logcat -c
+        set +e
         timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.joker.shield.ShieldNativeCandidateTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-native-candidate.txt"
+        candidate_rc=$?
+        set -e
+        "$adb" logcat -d -s SHIELD_CANDIDATE_LAB:I >"$RUNNER_TEMP/shield-candidate-states.log"
+        python3 - "$RUNNER_TEMP/shield-candidate-states.log" <<'PY'
+        import re
+        import sys
+        from pathlib import Path
+        log = Path(sys.argv[1]).read_text(errors="replace")
+        for state in re.findall(r"SHIELD_CANDIDATE_LAB stage=(?:PRIMARY|WRONG_ID|RESERVE) result=(?:MATCH|CONNECT_FAILED|STATUS_MISSING|STATUS_REJECTED|HEADER_MISSING|LENGTH_MISMATCH|BODY_INCOMPLETE|BODY_MISMATCH|IO_FAILURE) primaryHits=\d+ reserveHits=\d+", log):
+            print(state)
+        PY
+        test "$candidate_rc" -eq 0
         grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-native-candidate.txt"
         if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-native-candidate.txt"; then exit 1; fi
         if "$adb" shell pidof "$package:daemon" | grep -q '[0-9]'; then echo "Unexpected VPN daemon in candidate lab"; exit 1; fi
