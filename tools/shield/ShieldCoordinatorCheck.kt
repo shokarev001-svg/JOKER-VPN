@@ -125,5 +125,46 @@ fun main() {
     val current = ticket()
     assertion(!gate.consume(cancelled, ctx.copy(nowMs = 2000)))
     assertion(gate.consume(current, ctx.copy(nowMs = 2000)))
+    val keyGen = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }
+    val keys = keyGen.generateKeyPair()
+    val synthetic = byteArrayOf(97, 98, 99)
+    val digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    val raw = ("JOKER-RESERVE-V1\nscope=lab\nnode=a:" + "0".repeat(64) +
+        "\nnode=b:" + digest + "\n").toByteArray(Charsets.US_ASCII)
+    val signature = java.security.Signature.getInstance("SHA256withRSA").apply {
+        initSign(keys.private)
+        update(SignedConfigVerifier.signingBytes(9, 990, 1060, raw))
+    }.sign()
+    val record = ConfigEnvelopeRecord(9, 990, 1060, raw, signature)
+    fun roster() = SignedReserveRoster.verify(keys.public as java.security.interfaces.RSAPublicKey,
+        9, 1000, "lab", record)
+    val roster = roster()
+    val admission = SignedRecoveryAdmission()
+    fun admit() = checkNotNull(admission.issue(request, ctx, roster, "lab", 1000, synthetic))
+    val due = ctx.copy(nowMs = 2000)
+    val signed = admit()
+    assertion(admission.issue(request, ctx, roster, "lab", 1000, synthetic) == null)
+    val accepted = admission.consume(signed, due, roster, "lab", 1001, synthetic)
+    assertion(accepted != null && accepted.contentEquals(synthetic) && accepted !== synthetic)
+    assertion(admission.consume(signed, due, roster, "lab", 1001, synthetic) == null)
+    assertion(admission.issue(request, ctx, roster, "other", 1000, synthetic) == null)
+    assertion(admission.issue(request, ctx, roster, "lab", 1060, synthetic) == null)
+    assertion(admission.issue(request, ctx, roster, "lab", 1000, byteArrayOf(0)) == null)
+    assertion(admission.issue(request, ctx.copy(authorizedNodes = setOf("a", "b", "c")), roster, "lab", 1000, synthetic) == null)
+    assertion(admission.issue(request, ctx.copy(configuration = 10), roster, "lab", 1000, synthetic) == null)
+    for (changed in listOf(due.copy(network = 8), due.copy(session = 2),
+        due.copy(lockdown = false), due.copy(wantsVpn = false), ctx)) {
+        val t = admit()
+        assertion(admission.consume(t, changed, roster, "lab", 1001, synthetic) == null)
+        assertion(admission.consume(t, due, roster, "lab", 1001, synthetic) == null)
+    }
+    assertion(admission.consume(admit(), due, roster(), "lab", 1001, synthetic) == null)
+    assertion(admission.consume(admit(), due, roster, "lab", 1060, synthetic) == null)
+    assertion(admission.consume(admit(), due, roster, "other", 1001, synthetic) == null)
+    assertion(admission.consume(admit(), due, roster, "lab", 1001, byteArrayOf(0)) == null)
+    val revoked = admit()
+    admission.cancel()
+    assertion(admission.consume(revoked, due, roster, "lab", 1001, synthetic) == null)
+    assertion(admission.consume(admit(), due, roster, "lab", 1001, synthetic)?.contentEquals(synthetic) == true)
     println("ShieldCoordinator: $checks scenarios passed")
 }
