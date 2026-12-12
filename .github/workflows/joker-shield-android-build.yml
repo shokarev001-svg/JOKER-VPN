@@ -344,10 +344,36 @@ jobs:
         "$adb" shell am force-stop "$package"
         # The same disposable emulator remains offline; do not enable networking.
         "$adb" logcat -c
-        timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.joker.shield.ShieldNativeServiceCycleTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-native-cycle.txt"
+        # Capture diagnostics even if instrumentation fails; preserve the failure.
+        instrument_rc=0
+        timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.joker.shield.ShieldNativeServiceCycleTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-native-cycle.txt" || instrument_rc=$?
+        "$adb" logcat -d -s "$package:V" >"$RUNNER_TEMP/shield-native-cycle.log"
+        "$adb" logcat -d -s AndroidRuntime:E GoLog:V >"$RUNNER_TEMP/shield-native-cycle-native.log"
+        # Print only fixed diagnostic categories, never complete native logs.
+        python3 - "$RUNNER_TEMP/shield-native-cycle.log" "$RUNNER_TEMP/shield-native-cycle-native.log" <<'PY'
+        import sys
+        from pathlib import Path
+        app, native = (Path(p).read_text(errors="replace") for p in sys.argv[1:])
+        markers = (
+            "StartCore-VPN: Service created", "StartCore-VPN: Permission not granted",
+            "StartCore-VPN: Selected profile unavailable", "Failed to establish VPN interface",
+            "StartCore-VPN: Configuration failed", "StartCore-Manager: Starting core loop",
+            "StartCore-Manager: Failed to start VPN core", "StartCore-VPN: Failed to start core loop",
+            "StartCore-Manager: Core started successfully", "StartCore-VPN: Service destroyed",
+            "StartCore-VPN: Active core start retained", "StartCore-VPN: Permission revoked",
+            "StartCore-Manager: Failed to stop V2Ray loop",
+        )
+        for marker in markers:
+            print(f"lifecycle {marker}: {app.count(marker)}")
+        for marker in ("UnsatisfiedLinkError", "SecurityException", "IllegalStateException",
+                       "FATAL EXCEPTION", "failed to load", "failed to start", "address already in use",
+                       "permission denied", "geoip.dat", "geosite.dat", "invalid UUID",
+                       "invalid config", "no such file", "network is unreachable"):
+            print(f"native category {marker}: {native.lower().count(marker.lower())}")
+        PY
+        test "$instrument_rc" -eq 0
         grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-native-cycle.txt"
         if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-native-cycle.txt"; then exit 1; fi
-        "$adb" logcat -d -s "$package:V" >"$RUNNER_TEMP/shield-native-cycle.log"
         test "$(grep -Fc 'StartCore-Manager: Core started successfully' "$RUNNER_TEMP/shield-native-cycle.log")" -eq 2
         test "$(grep -Fc 'StartCore-VPN: Service destroyed' "$RUNNER_TEMP/shield-native-cycle.log")" -eq 2
         if grep -Eq 'Failed to start VPN core|Failed to stop V2Ray loop|Failed to establish VPN interface' "$RUNNER_TEMP/shield-native-cycle.log"; then exit 1; fi
