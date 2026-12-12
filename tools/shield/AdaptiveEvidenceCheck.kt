@@ -6,7 +6,7 @@ fun main() {
     val tcp = AdaptiveEvidence.Health.TCP_ONLY
     val auth = AdaptiveEvidence.Health.AUTH_REJECTED
     val unknown = AdaptiveEvidence.Health.UNKNOWN
-    val base = AdaptiveEvidence.Input("node_a", 1, 40000, true, true, bad, emptyList())
+    val base = AdaptiveEvidence.Input("node_a", 1, 40000, true, true, bad, emptyList(), localObservedAtMs = 40000)
     fun obs(domain: String, health: AdaptiveEvidence.Health) =
         AdaptiveEvidence.Observation(domain, "node_a", 1, 40000, health)
     var checks = 0
@@ -40,5 +40,12 @@ fun main() {
     verify(base.copy(observations = listOf(g1, g2.copy(configuration = 2))), AdaptiveEvidence.State.INSUFFICIENT_EVIDENCE, 1)
     verify(base.copy(observations = listOf(g1, g2.copy(node = "node_b"))), AdaptiveEvidence.State.INSUFFICIENT_EVIDENCE, 1)
     verify(base.copy(observations = listOf(g1, g2.copy(domain = ""))), AdaptiveEvidence.State.INSUFFICIENT_EVIDENCE, 1)
+    verify(failed.copy(localObservedAtMs = null), AdaptiveEvidence.State.INSUFFICIENT_EVIDENCE, 0, 2)
+    verify(failed.copy(localObservedAtMs = 9999), AdaptiveEvidence.State.INSUFFICIENT_EVIDENCE, 0, 2)
+    verify(failed.copy(localObservedAtMs = 10000), AdaptiveEvidence.State.CORROBORATED_UNREACHABLE, 0, 2)
+    verify(failed.copy(localObservedAtMs = 40001), AdaptiveEvidence.State.INSUFFICIENT_EVIDENCE, 0, 2)
+    verify(failed.copy(localObservedAtMs = -1), AdaptiveEvidence.State.INSUFFICIENT_EVIDENCE, 0, 2)
+    verify(healthy.copy(localObservedAtMs = null, local = good), AdaptiveEvidence.State.INSUFFICIENT_EVIDENCE, 2)
+    verify(healthy.copy(localObservedAtMs = null, local = auth), AdaptiveEvidence.State.AUTH_FAILURE)
     println("AdaptiveEvidence: $checks scenarios passed")
 }
