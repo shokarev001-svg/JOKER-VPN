@@ -257,6 +257,7 @@ object CoreServiceManager {
                         LogUtil.e(AppConfig.TAG, "StartCore-Manager: Native stop not confirmed")
                         return@launch
                     }
+                    LogUtil.i(AppConfig.TAG, "StartCore-Manager: Native stop confirmed")
                     nativeOperations.finish(operation)
                 } catch (_: Exception) {
                     // Keep the reservation active on uncertain native shutdown.
