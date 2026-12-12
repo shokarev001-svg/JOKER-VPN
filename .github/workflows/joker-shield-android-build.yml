@@ -4,7 +4,7 @@ on:
     branches:
       - feature/joker-global-resilience-v1
       - shield/private-diagnostics-v2
-      - shield/android-emulator-smoke
+      - shield/android-combined-security-suite
     paths:
       - 'V2rayNG/**'
       - '.github/workflows/joker-shield-android-build.yml'
@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-emulator-smoke'))
+    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-combined-security-suite'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -105,7 +105,7 @@ jobs:
       env:
         JOKER_ACTIVATION_URL: ""
         JOKER_SUPPORT_ENABLED: "false"
-        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-emulator-smoke' }}
+        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-combined-security-suite' }}
       run: |
         set -eu
         python3 - <<'PY'
@@ -203,8 +203,8 @@ jobs:
         if-no-files-found: error
         retention-days: 7
 
-    - name: Run fresh install Android emulator smoke test
-      if: github.ref == 'refs/heads/shield/android-emulator-smoke'
+    - name: Run combined Android security instrumentation suite
+      if: github.ref == 'refs/heads/shield/android-combined-security-suite'
       shell: bash
       run: |
         set -euo pipefail
@@ -315,6 +315,11 @@ jobs:
         timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.ui.main.ShieldFreshInstallTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-instrumentation.txt"
         grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-instrumentation.txt"
         if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-instrumentation.txt"; then exit 1; fi
+        # Run the Keystore case in a separate instrumentation invocation.
+        "$adb" shell am force-stop "$package"
+        timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.joker.shield.ShieldKeystoreTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-keystore-instrumentation.txt"
+        grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-keystore-instrumentation.txt"
+        if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-keystore-instrumentation.txt"; then exit 1; fi
         "$adb" shell am start -W -n "$package/com.v2ray.ang.ui.main.MainActivity"
         sleep 3
         "$adb" shell pidof "$package" >/dev/null
@@ -325,4 +330,4 @@ jobs:
         "$adb" shell am force-stop "$package"
         "$adb" uninstall "$package.test"
         "$adb" uninstall "$package"
-        echo '{"result":"PASS","scope":"android_emulator_fresh_install_no_profile","api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
+        echo '{"result":"PASS","scope":"android_emulator_combined_fresh_install_and_keystore","instrumentation_cases":2,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
