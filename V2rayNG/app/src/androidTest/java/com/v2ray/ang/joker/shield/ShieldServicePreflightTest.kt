@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.service.CoreVpnService
 import com.v2ray.ang.ui.main.MainActivity
@@ -32,6 +33,8 @@ class ShieldServicePreflightTest {
                 it.service.className == CoreVpnService::class.java.name
         }
         assertFalse("Service must initially be stopped", serviceRunning())
+        // Enable lifecycle INFO evidence in this disposable emulator before daemon startup.
+        assertTrue(MmkvManager.encodeSettings(AppConfig.PREF_LOGLEVEL, "info"))
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
             scenario.onActivity { activity ->
