@@ -175,6 +175,8 @@ jobs:
           persist-credentials: false
       - name: Fetch and verify fixed upstream laboratory release
         shell: bash
+        env:
+          GH_API_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version=v26.11.9
@@ -182,7 +184,9 @@ jobs:
           work="$RUNNER_TEMP/joker-xray-lab"
           mkdir -m 700 "$work"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 \
+            --header "Authorization: Bearer $GH_API_TOKEN" --header "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/XTLS/Xray-core/releases/tags/$version" -o "$work/release.json"
+          unset GH_API_TOKEN
           python3 - "$work/release.json" "$version" "$expected" <<'PY'
           import json, sys
           path, version, expected = sys.argv[1:]
