@@ -261,13 +261,22 @@ object CoreServiceManager {
         if (networkMonitor != null) return
 
         val connectivity = service.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val control = serviceControl?.get() ?: return
+        if (control.getService() !== service) return
+        val epoch = lifecycleEpoch.capture()
+        fun monitorIsCurrent() = lifecycleEpoch.isCurrent(epoch) &&
+            serviceControl?.get() === control && getService() === service
         networkMonitor = NetworkMonitor(
             connectivity = connectivity,
-            onUnderlyingNetworksChanged = { networks -> serviceControl?.get()?.setUnderlyingNetworks(networks) },
-            onHandover = { if (getService() === service) reloadCore() },
+            onUnderlyingNetworksChanged = { networks ->
+                if (monitorIsCurrent()) control.setUnderlyingNetworks(networks)
+            },
+            onHandover = { if (monitorIsCurrent()) reloadCore() },
             onTopologyChanged = { available ->
-                probeEpoch.invalidate()
-                observeShield(service, if (available) ShieldLifecycleObserver.Event.NETWORK_CHANGED else ShieldLifecycleObserver.Event.NETWORK_LOST)
+                if (monitorIsCurrent()) {
+                    probeEpoch.invalidate()
+                    observeShield(service, if (available) ShieldLifecycleObserver.Event.NETWORK_CHANGED else ShieldLifecycleObserver.Event.NETWORK_LOST)
+                }
             },
         ).also { it.register() }
     }

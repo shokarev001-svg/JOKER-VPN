@@ -30,6 +30,22 @@ class DiagnosticPrivacyTests(unittest.TestCase):
         self.assertIn('val message = "Failed to start VPN core"', self.source)
         self.assertIn('val message = "Failed to reload VPN core"', self.source)
 
+class MonitorSessionGuardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        source = SOURCE.read_text(encoding="utf-8")
+        cls.monitor = source.split("private fun startNetworkMonitor(service: Service) {", 1)[1].split("private fun reloadCore()", 1)[0]
+
+    def test_monitor_binds_to_original_service_and_epoch(self):
+        self.assertIn("val epoch = lifecycleEpoch.capture()", self.monitor)
+        self.assertIn("lifecycleEpoch.isCurrent(epoch)", self.monitor)
+        self.assertIn("serviceControl?.get() === control && getService() === service", self.monitor)
+
+    def test_all_monitor_callbacks_check_session(self):
+        self.assertIn("if (monitorIsCurrent()) control.setUnderlyingNetworks(networks)", self.monitor)
+        self.assertIn("onHandover = { if (monitorIsCurrent()) reloadCore() }", self.monitor)
+        self.assertIn("if (monitorIsCurrent()) {\n                    probeEpoch.invalidate()", self.monitor)
+
 class ReloadResultGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
