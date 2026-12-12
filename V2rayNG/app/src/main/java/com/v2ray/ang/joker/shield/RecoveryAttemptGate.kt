@@ -18,7 +18,8 @@ internal class RecoveryAttemptGate {
         val candidate: String, val session: Long, val network: Long,
         val configuration: Long, val activeNode: String,
         val notBeforeMs: Long, val expiresAtMs: Long,
-        val issuedAtMs: Long, val failures: Int
+        val issuedAtMs: Long, val failures: Int,
+        internal val authorizedNodes: Set<String>
     )
     private var pending: Ticket? = null
 
@@ -40,7 +41,8 @@ internal class RecoveryAttemptGate {
         val expires = minOf(c.expiresAtMs, c.nowMs + 30_000L)
         if (due >= expires) return null
         return Ticket(candidate, c.session, c.network, c.configuration, c.activeNode,
-            due, expires, c.nowMs, decision.failures).also { pending = it }
+            due, expires, c.nowMs, decision.failures,
+            java.util.Collections.unmodifiableSet(HashSet(c.authorizedNodes))).also { pending = it }
     }
 
     /** True at most once, only to permit candidate verification, never switching. */
@@ -48,6 +50,7 @@ internal class RecoveryAttemptGate {
         if (pending !== ticket) return false
         if (!valid(c) || c.session != ticket.session || c.network != ticket.network ||
             c.configuration != ticket.configuration || c.activeNode != ticket.activeNode ||
+            c.authorizedNodes != ticket.authorizedNodes ||
             ticket.candidate !in c.authorizedNodes || c.nowMs >= ticket.expiresAtMs) {
             pending = null
             return false
