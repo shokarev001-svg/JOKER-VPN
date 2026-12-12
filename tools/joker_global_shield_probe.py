@@ -5,6 +5,8 @@ No credentials, packet capture, server changes or tunnel-health claims.
 import argparse
 import concurrent.futures
 import json
+import hmac
+import hashlib
 import re
 import socket
 import sys
@@ -134,6 +136,69 @@ def corroborate_warnings(node_id, generation, now_ms, trusted_domains, reports):
     return result(state, failed, watch, quiet)
 
 
+_REPORT_FIELDS = {"domain", "node_id", "generation", "observed_at_ms", "state", "tunnel_verified"}
+
+
+def _report_mac(report, key):
+    """Versioned canonical encoding for advisory reports; no keys in output."""
+    if not isinstance(report, dict) or set(report) != _REPORT_FIELDS:
+        raise ValueError("invalid report fields")
+    if type(key) is not bytes or len(key) != 32:
+        raise ValueError("invalid monitor key")
+    for field in ("domain", "node_id"):
+        if not isinstance(report[field], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", report[field]):
+            raise ValueError("invalid identifier")
+    for field in ("generation", "observed_at_ms"):
+        if type(report[field]) is not int or not 0 <= report[field] < 2**63:
+            raise ValueError("invalid numeric field")
+    if report["generation"] == 0 or report["tunnel_verified"] is not False:
+        raise ValueError("invalid report context")
+    if not isinstance(report["state"], str) or report["state"] not in (
+            "no_warning", "latency_watch", "repeated_reachability_failure",
+            "mixed_evidence", "insufficient"):
+        raise ValueError("invalid state")
+    payload = json.dumps(report, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    return hmac.new(key, b"JOKER-MONITOR-V1\x00" + payload, hashlib.sha256).hexdigest()
+
+
+def authenticate_warning_reports(node_id, generation, now_ms, domain_keys, envelopes):
+    """Verify every report before correlation. Keys are independent 32-byte
+    secrets supplied via trusted local provisioning, not report contents.
+    This is symmetric authentication, not proof of measurement accuracy or
+    independent fault domains. Stateless; freshness and one vote per domain
+    limit replay impact, but do not provide persistent replay protection.
+    No transport, routing or VPN health authority.
+    """
+    def reject():
+        return {"state": "authentication_failed", "failed_domains": 0,
+                "watch_domains": 0, "quiet_domains": 0, "tunnel_verified": False}
+    if (not isinstance(domain_keys, dict) or not 2 <= len(domain_keys) <= 16
+            or not all(isinstance(d, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,48}", d)
+                       and type(k) is bytes and len(k) == 32 for d, k in domain_keys.items())
+            or len(set(domain_keys.values())) != len(domain_keys)
+            or not isinstance(envelopes, list) or len(envelopes) > 64):
+        return reject()
+    verified = []
+    for envelope in envelopes:
+        if not isinstance(envelope, dict) or set(envelope) != {"report", "mac"}:
+            return reject()
+        report, mac = envelope["report"], envelope["mac"]
+        if not isinstance(report, dict) or not isinstance(mac, str) or not re.fullmatch(r"[0-9a-f]{64}", mac):
+            return reject()
+        domain = report.get("domain")
+        if not isinstance(domain, str) or domain not in domain_keys:
+            return reject()
+        snapshot = report.copy()
+        try:
+            expected = _report_mac(snapshot, domain_keys[domain])
+        except ValueError:
+            return reject()
+        if not hmac.compare_digest(mac, expected):
+            return reject()
+        verified.append(snapshot)
+    return corroborate_warnings(node_id, generation, now_ms, list(domain_keys), verified)
+
+
 def observe(node, count, timeout, emit, clock=time.monotonic, pause=time.sleep, measure=probe):
     """Finite, read-only monitoring session for one authorized endpoint.
     No history across process restarts; no subscriber information or routing.
@@ -233,6 +298,37 @@ class Tests(unittest.TestCase):
         check([a, b], "insufficient", ["a", "a"])
         check([], "insufficient")
         check([a] * 65, "insufficient")
+
+    def test_authenticated_warning_reports(self):
+        # Synthetic independent lab keys, never production credentials.
+        keys = {"a": bytes(range(32)), "b": bytes(range(32, 64))}
+        def envelope(domain):
+            report = {"domain": domain, "node_id": "lab", "generation": 9,
+                      "observed_at_ms": 1000000, "state": "repeated_reachability_failure",
+                      "tunnel_verified": False}
+            return {"report": report, "mac": _report_mac(report, keys[domain])}
+        a, b = envelope("a"), envelope("b")
+        def verify(data, expected, trust=None, now=1000000, generation=9):
+            result = authenticate_warning_reports("lab", generation, now,
+                keys if trust is None else trust, data)
+            self.assertEqual(result["state"], expected)
+            self.assertIs(result["tunnel_verified"], False)
+        verify([a, b], "corroborated_reachability_warning")
+        verify([a, a], "watch")
+        verify([a, b], "insufficient", now=1120001)
+        verify([a, b], "insufficient", generation=10)
+        verify([a, b], "authentication_failed", {"a": keys["a"], "b": keys["a"]})
+        verify([a, b], "authentication_failed", {"a": keys["a"], "b": b"x"})
+        verify([a, dict(b, mac="0" * 64)], "authentication_failed")
+        verify([a, dict(b, mac=b["mac"][:-1])], "authentication_failed")
+        verify([a, dict(b, report=dict(b["report"], state="no_warning"))], "authentication_failed")
+        verify([a, dict(b, report=dict(b["report"], domain="a"))], "authentication_failed")
+        verify([a, dict(b, report=dict(b["report"], domain="unknown"))], "authentication_failed")
+        verify([a, dict(b, report=dict(b["report"], observed_at_ms=1000001))], "authentication_failed")
+        verify([a, dict(b, report=dict(b["report"], tunnel_verified=True))], "authentication_failed")
+        verify([a, dict(b, report=dict(b["report"], extra="x"))], "authentication_failed")
+        verify([a, dict(b, report=dict(b["report"], domain=[]))], "authentication_failed")
+        verify([a] * 65, "authentication_failed")
 
     def test_parser(self):
         self.assertEqual(parse_node("one=localhost:443"), ("one","localhost",443))
