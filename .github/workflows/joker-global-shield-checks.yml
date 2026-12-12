@@ -224,8 +224,11 @@ jobs:
           sudo unshare --net -- bash -c '
             set -euo pipefail
             ip link set lo up
-            test "$(ls /sys/class/net | wc -l)" -eq 1
-            test -d /sys/class/net/lo
+            # Query netlink in the current namespace, not the inherited
+            # sysfs mount, which can still expose the host interface list.
+            test "$(ip -o link show | wc -l)" -eq 1 || { echo "Lab isolation check failed"; exit 1; }
+            ip link show dev lo >/dev/null || { echo "Lab loopback missing"; exit 1; }
+            echo "Loopback-only network namespace verified"
             exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin \
               timeout --kill-after=5s 90s python3 "$2" --xray "$3" --sha256 "$4"
           ' _ "$(id -un)" "$GITHUB_WORKSPACE/tools/shield/xray_loopback_lab.py" "$work/xray" "$digest"
