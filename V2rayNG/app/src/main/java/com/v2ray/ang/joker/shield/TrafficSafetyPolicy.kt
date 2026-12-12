@@ -20,7 +20,10 @@ object TrafficSafetyPolicy {
         val ipv4: Evidence,
         val ipv6: Evidence,
         val observedAtMs: Long,
-        val nowMs: Long
+        val nowMs: Long,
+        // Independent network epoch; absent evidence must never report protection.
+        val networkGeneration: Long = -1,
+        val evidenceNetworkGeneration: Long = -1
     )
     data class Decision(val state: State, val mayReportProtected: Boolean = false)
 
@@ -30,6 +33,7 @@ object TrafficSafetyPolicy {
         if (!input.configurationValid) return Decision(State.BLOCKED_UNSAFE)
         if (!input.networkAvailable) return Decision(State.BLOCKED_PENDING)
         if (input.sessionGeneration < 0 || input.evidenceGeneration != input.sessionGeneration ||
+            input.networkGeneration < 0 || input.evidenceNetworkGeneration != input.networkGeneration ||
             input.observedAtMs < 0 || input.nowMs < input.observedAtMs ||
             input.nowMs - input.observedAtMs > 30_000L) return Decision(State.BLOCKED_PENDING)
         val evidence = listOf(input.tunnel, input.dns, input.ipv4, input.ipv6)

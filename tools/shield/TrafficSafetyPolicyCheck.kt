@@ -4,7 +4,7 @@ fun main() {
     val pass = TrafficSafetyPolicy.Evidence.PASS
     val policy = TrafficSafetyPolicy
     val valid = TrafficSafetyPolicy.Input(true, true, true, 1, 1, true,
-        pass, pass, pass, pass, 1000, 1000)
+        pass, pass, pass, pass, 1000, 1000, networkGeneration = 7, evidenceNetworkGeneration = 7)
     var checks = 0
     fun verify(input: TrafficSafetyPolicy.Input, state: TrafficSafetyPolicy.State) {
         val result = policy.evaluate(input)
@@ -18,6 +18,11 @@ fun main() {
     verify(valid.copy(configurationValid = false), TrafficSafetyPolicy.State.BLOCKED_UNSAFE)
     verify(valid.copy(networkAvailable = false), TrafficSafetyPolicy.State.BLOCKED_PENDING)
     verify(valid.copy(sessionGeneration = 2), TrafficSafetyPolicy.State.BLOCKED_PENDING)
+    verify(valid.copy(networkGeneration = 8), TrafficSafetyPolicy.State.BLOCKED_PENDING)
+    verify(valid.copy(evidenceNetworkGeneration = 8), TrafficSafetyPolicy.State.BLOCKED_PENDING)
+    verify(valid.copy(networkGeneration = -1, evidenceNetworkGeneration = -1), TrafficSafetyPolicy.State.BLOCKED_PENDING)
+    verify(valid.copy(evidenceNetworkGeneration = -1), TrafficSafetyPolicy.State.BLOCKED_PENDING)
+    verify(valid.copy(networkGeneration = 8, evidenceNetworkGeneration = 8), TrafficSafetyPolicy.State.VERIFIED)
     verify(valid.copy(sessionGeneration = -1, evidenceGeneration = -1), TrafficSafetyPolicy.State.BLOCKED_PENDING)
     verify(valid.copy(observedAtMs = -1), TrafficSafetyPolicy.State.BLOCKED_PENDING)
     verify(valid.copy(nowMs = 999), TrafficSafetyPolicy.State.BLOCKED_PENDING)

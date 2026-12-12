@@ -3,7 +3,7 @@ package com.v2ray.ang.joker.shield
 fun main() {
     val pass = TrafficSafetyPolicy.Evidence.PASS
     val safe = TrafficSafetyPolicy.Input(true, true, true, 1, 1, true,
-        pass, pass, pass, pass, 1000, 1000)
+        pass, pass, pass, pass, 1000, 1000, networkGeneration = 7, evidenceNetworkGeneration = 7)
     val good = NodeSelectionPolicy.Node("a", 0, NodeSelectionPolicy.Health.TUNNEL_VERIFIED, 1000)
     val candidate = NodeSelectionPolicy.Node("b", 1, NodeSelectionPolicy.Health.TCP_ONLY, 1000)
     val base = ShieldCoordinator.Input(safe, listOf(good, candidate), "a", 0, evidenceNodeId = "a")
@@ -22,6 +22,9 @@ fun main() {
     verify(base.copy(safety = safe.copy(dns = TrafficSafetyPolicy.Evidence.FAIL)), ShieldCoordinator.Action.HOLD_UNSAFE)
     verify(base.copy(safety = safe.copy(networkAvailable = false)), ShieldCoordinator.Action.WAIT_NETWORK)
     verify(base.copy(safety = safe.copy(sessionGeneration = 2)), ShieldCoordinator.Action.RECHECK)
+    verify(base.copy(safety = safe.copy(networkGeneration = 8)), ShieldCoordinator.Action.RECHECK)
+    verify(base.copy(safety = safe.copy(evidenceNetworkGeneration = -1)), ShieldCoordinator.Action.RECHECK)
+    verify(base.copy(safety = safe.copy(networkGeneration = 8, evidenceNetworkGeneration = 8)), ShieldCoordinator.Action.PROTECTED)
     verify(base.copy(safety = safe.copy(ipv6 = TrafficSafetyPolicy.Evidence.UNKNOWN)), ShieldCoordinator.Action.RECHECK)
     verify(base.copy(nodes = emptyList()), ShieldCoordinator.Action.WAIT_NODE)
     verify(base.copy(nodes = listOf(good.copy(health = NodeSelectionPolicy.Health.AUTH_REJECTED), candidate)), ShieldCoordinator.Action.HOLD_UNSAFE)

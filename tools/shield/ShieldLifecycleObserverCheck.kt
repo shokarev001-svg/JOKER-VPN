@@ -10,6 +10,17 @@ fun main() {
             count++
         }
     }
+    val flags = listOf<Boolean?>(null, false, true)
+    for (alwaysOn in flags) for (lockdown in flags) {
+        val expected = when {
+            alwaysOn == true && lockdown == true -> ShieldLifecycleObserver.Lockdown.ENABLED
+            alwaysOn == null || lockdown == null -> ShieldLifecycleObserver.Lockdown.UNKNOWN
+            alwaysOn == false && lockdown == true -> ShieldLifecycleObserver.Lockdown.UNKNOWN
+            else -> ShieldLifecycleObserver.Lockdown.DISABLED
+        }
+        check(ShieldLifecycleObserver.classifyLockdown(alwaysOn, lockdown) == expected)
+        count++
+    }
     val epoch = ProbeEpoch()
     val initial = epoch.capture()
     check(epoch.isCurrent(initial)); count++

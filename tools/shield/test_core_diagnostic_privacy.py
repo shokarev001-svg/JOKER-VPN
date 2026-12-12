@@ -1,0 +1,50 @@
+"""Narrow source regression checks; not an audit of native or runtime logs."""
+from pathlib import Path
+import re
+import unittest
+
+SOURCE = Path(__file__).resolve().parents[2] / (
+    "V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt"
+)
+
+class DiagnosticPrivacyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = SOURCE.read_text(encoding="utf-8")
+        cls.logs = "\n".join(line for line in cls.source.splitlines()
+                             if "LogUtil." in line and not line.lstrip().startswith("//"))
+
+    def test_no_profile_name_or_native_status_text(self):
+        for token in ("${config.remarks}", "onEmitStatus $s"):
+            self.assertNotIn(token, self.logs)
+
+    def test_no_connection_metadata(self):
+        for token in ("$srcIP", "$destIP", "$srcPort", "$destPort", "$uid"):
+            self.assertNotIn(token, self.logs)
+
+    def test_no_exception_object_in_core_logs(self):
+        self.assertIsNone(re.search(r",\s*e\s*\)\s*$", self.logs, re.M))
+
+    def test_no_raw_exception_message_in_start_reload_ui(self):
+        self.assertNotIn("e.message", self.source)
+        self.assertIn('val message = "Failed to start VPN core"', self.source)
+        self.assertIn('val message = "Failed to reload VPN core"', self.source)
+
+class ConfigDiagnosticPrivacyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = SOURCE.with_name("CoreConfigManager.kt").read_text(encoding="utf-8")
+
+    def test_config_parser_errors_are_generic(self):
+        self.assertNotIn("e.message", self.source)
+        self.assertNotIn('config", e)', self.source)
+        self.assertNotIn('speedtest", e)', self.source)
+
+    def test_outbound_labels_not_in_diagnostics(self):
+        # All logging calls, including multiline calls, in this specific file.
+        for call in re.findall(r'LogUtil\.[ewid]\([^)]*\)', self.source, re.S):
+            self.assertNotIn("${resolvedOutbound.tag}", call)
+            self.assertNotIn("$outboundTag", call)
+
+if __name__ == "__main__":
+    unittest.main()
