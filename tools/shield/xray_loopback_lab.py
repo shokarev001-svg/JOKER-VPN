@@ -26,6 +26,14 @@ HOST = "127.0.0.1"
 STREAM = {"network": "raw", "security": "none"}  # trusted loopback ONLY
 
 
+class LabFailure(RuntimeError):
+    """Only fixed, non-sensitive test labels may be reported."""
+    def __init__(self, stage, case):
+        super().__init__("native laboratory failed")
+        self.stage = stage
+        self.case = case
+
+
 def server_config(port, user, canary):
     return {
         "log": {"loglevel": "none"},
@@ -118,7 +126,7 @@ def start(binary, directory, name, config, stack):
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              timeout=10)
     if checked.returncode:
-        raise RuntimeError("native config rejected: " + name)
+        raise LabFailure("config_rejected", name)
     process = subprocess.Popen([str(binary), "run", "-config", str(path)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                stdin=subprocess.DEVNULL)
@@ -127,13 +135,13 @@ def start(binary, directory, name, config, stack):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError("native process exited: " + name)
+            raise LabFailure("process_exited", name)
         try:
             with socket.create_connection((HOST, port), timeout=0.2):
                 return process
         except OSError:
             time.sleep(0.05)
-    raise RuntimeError("native listener not ready: " + name)
+    raise LabFailure("listener_not_ready", name)
 
 
 def request(proxy_port, target_port, canary):
@@ -168,7 +176,7 @@ def run_lab(binary):
 
         def require(condition, label):
             if not condition:
-                raise RuntimeError("lab assertion failed: " + label)
+                raise LabFailure("assertion_failed", label)
 
         require(request(ca, target, first), "primary response")
         require(first.count() == 1 and second.count() == 0, "primary route")
@@ -215,6 +223,12 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual(first.count(), 1)
             self.assertEqual(second.count(), 0)
 
+    def test_failure_reports_only_fixed_labels(self):
+        error = LabFailure("config_rejected", "primary")
+        self.assertEqual(error.stage, "config_rejected")
+        self.assertEqual(error.case, "primary")
+        self.assertEqual(str(error), "native laboratory failed")
+
     def test_port_allocation(self):
         ports = allocate_ports(6)
         self.assertEqual(len(set(ports)), 6)
@@ -242,11 +256,15 @@ def main():
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(chunk)
         if not hmac.compare_digest(digest.hexdigest(), args.sha256):
-            raise RuntimeError("native executable digest mismatch")
+            raise LabFailure("digest_mismatch", "executable")
         report = run_lab(binary)
         report["binary_sha256"] = digest.hexdigest()
         print(json.dumps(report))
         return 0
+    except LabFailure as error:
+        print(json.dumps({"result": "FAIL", "scope": "native_process_loopback_only",
+                          "stage": error.stage, "case": error.case}))
+        return 1
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         # No config bytes, credentials or raw native logs in reports.
         print(json.dumps({"result": "FAIL", "scope": "native_process_loopback_only",
