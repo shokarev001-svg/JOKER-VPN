@@ -99,7 +99,7 @@ jobs:
           set -eu
           out="$(mktemp -d)"
           src=V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield
-          kotlinc "$src/RecoveryPolicy.kt" "$src/NodeSelectionPolicy.kt" "$src/TrafficSafetyPolicy.kt" "$src/AdaptiveEvidence.kt" "$src/ShieldCoordinator.kt" tools/shield/ShieldCoordinatorCheck.kt -include-runtime -d "$out/coordinator.jar"
+          kotlinc "$src/RecoveryPolicy.kt" "$src/NodeSelectionPolicy.kt" "$src/TrafficSafetyPolicy.kt" "$src/AdaptiveEvidence.kt" "$src/ShieldCoordinator.kt" "$src/RecoveryAttemptGate.kt" tools/shield/ShieldCoordinatorCheck.kt -include-runtime -d "$out/coordinator.jar"
           java -jar "$out/coordinator.jar"
       - name: Verify observe-only VPN diagnostics
         shell: bash
