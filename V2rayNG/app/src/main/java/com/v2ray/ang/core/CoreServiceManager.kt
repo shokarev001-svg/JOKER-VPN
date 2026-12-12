@@ -25,6 +25,7 @@ import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.joker.shield.LocalCoreObservation
 import com.v2ray.ang.joker.shield.ProbeEpoch
 import com.v2ray.ang.joker.shield.ReloadGate
 import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
@@ -61,6 +62,7 @@ object CoreServiceManager {
     private var browserDialer: IDialerService? = null
     private var networkMonitor: NetworkMonitor? = null
     private val probeEpoch = ProbeEpoch()
+    private val localCoreObservation = LocalCoreObservation()
     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val lifecycleEpoch = ProbeEpoch()
@@ -75,6 +77,7 @@ object CoreServiceManager {
     var serviceControl: SoftReference<ServiceControl>? = null
         set(value) {
             if (field?.get() !== value?.get()) shieldRecoveryAdmission.cancel()
+            if (field?.get() !== value?.get()) localCoreObservation.invalidate()
             field = value
             val service = value?.get()?.getService()
             CoreNativeManager.initCoreEnv(service)
@@ -115,6 +118,7 @@ object CoreServiceManager {
 
         lifecycleEpoch.invalidate()
         shieldRecoveryAdmission.cancel()
+        localCoreObservation.invalidate()
         try {
             doStartCoreLoop(service, vpnInterface)
             return true
@@ -219,6 +223,7 @@ object CoreServiceManager {
     fun stopCoreLoop(): Boolean {
         lifecycleEpoch.invalidate()
         shieldRecoveryAdmission.cancel()
+        localCoreObservation.invalidate()
         probeEpoch.invalidate()
         runningProfileGuid = null
         connectionTestScope.coroutineContext.cancelChildren()
@@ -282,6 +287,7 @@ object CoreServiceManager {
                 if (monitorIsCurrent()) {
                     probeEpoch.invalidate()
                     shieldRecoveryAdmission.cancel()
+                    localCoreObservation.invalidate()
                     observeShield(service, if (available) ShieldLifecycleObserver.Event.NETWORK_CHANGED else ShieldLifecycleObserver.Event.NETWORK_LOST)
                 }
             },
@@ -311,6 +317,7 @@ object CoreServiceManager {
 
             shieldRecoveryAdmission.cancel()
             probeEpoch.invalidate()
+            localCoreObservation.invalidate()
             connectionTestScope.coroutineContext.cancelChildren()
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_STARTED)
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
@@ -382,6 +389,7 @@ object CoreServiceManager {
 
         connectionTestScope.coroutineContext.cancelChildren()
         val epoch = probeEpoch.capture()
+        val observationToken = localCoreObservation.capture()
         connectionTestScope.launch {
             var time = -1L
             var errorStr = ""
@@ -412,6 +420,13 @@ object CoreServiceManager {
             )
             withContext(Dispatchers.Main.immediate) {
                 if (isRunning() && !isReloading && probeEpoch.isCurrent(epoch) && getService() === service) {
+                    if (service is CoreVpnService) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (localCoreObservation.record(observationToken, time >= 0, now)) {
+                            val observation = localCoreObservation.snapshot(observationToken, now)
+                            LogUtil.i(AppConfig.TAG, "GLOBAL_SHIELD local_core=${observation.state.name} tunnel=UNVERIFIED")
+                        }
+                    }
                     observeShield(service, if (time >= 0) ShieldLifecycleObserver.Event.CORE_PROBE_OK else ShieldLifecycleObserver.Event.CORE_PROBE_FAILED)
                     MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_RESULT, result, requestId)
                 } else {
