@@ -30,6 +30,23 @@ class DiagnosticPrivacyTests(unittest.TestCase):
         self.assertIn('val message = "Failed to start VPN core"', self.source)
         self.assertIn('val message = "Failed to reload VPN core"', self.source)
 
+class RuntimeLockdownObservationTests(unittest.TestCase):
+    def test_core_events_read_live_vpn_service_flags(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        observer = source.split("private fun observeShield(service: Service", 1)[1].split("private fun getService()", 1)[0]
+        self.assertIn("if (service !is CoreVpnService) return", observer)
+        self.assertIn("service.shieldLockdownState()", observer)
+        self.assertNotIn("Lockdown.UNKNOWN", observer)
+
+    def test_service_observation_is_version_guarded_and_read_only(self):
+        source = (SOURCE.parent.parent / "service" / "CoreVpnService.kt").read_text(encoding="utf-8")
+        flags = source.split("internal fun shieldLockdownState()", 1)[1].split("private fun observeShield", 1)[0]
+        for token in ("Build.VERSION_CODES.Q", "runCatching { isAlwaysOn }.getOrNull()",
+                      "runCatching { isLockdownEnabled }.getOrNull()", "Lockdown.UNKNOWN"):
+            self.assertIn(token, flags)
+        self.assertNotIn("setAlwaysOn", flags)
+        self.assertNotIn("setLockdown", flags)
+
 class MonitorSessionGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
