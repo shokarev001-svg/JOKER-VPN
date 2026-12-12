@@ -262,6 +262,20 @@ jobs:
         for state in re.findall(r"SHIELD_CANDIDATE_LAB stage=(?:PRIMARY|WRONG_ID|RESERVE) result=(?:MATCH|CONNECT_FAILED|STATUS_MISSING|STATUS_REJECTED|HEADER_MISSING|LENGTH_MISMATCH|BODY_INCOMPLETE|BODY_MISMATCH|IO_FAILURE) primaryHits=\d+ reserveHits=\d+", log):
             print(state)
         PY
+        # Offline fixture only. Report fixed category counts, never raw native logs.
+        "$adb" logcat -d -s GoLog:V AndroidRuntime:E >"$RUNNER_TEMP/shield-candidate-native.log"
+        python3 - "$RUNNER_TEMP/shield-candidate-native.log" <<'PY'
+        import sys
+        from pathlib import Path
+        log = Path(sys.argv[1]).read_text(errors="replace").lower()
+        for marker in ("failed to find an available destination", "failed to dial",
+                       "connection refused", "context deadline exceeded", "i/o timeout",
+                       "invalid user", "invalid request", "failed to read",
+                       "failed to process", "network is unreachable", "permission denied",
+                       "address already in use", "fatal exception"):
+            print(f"candidate native category {marker}: {log.count(marker)}")
+        PY
+        rm -f "$RUNNER_TEMP/shield-candidate-native.log"
         test "$candidate_rc" -eq 0
         grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-native-candidate.txt"
         if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-native-candidate.txt"; then exit 1; fi
