@@ -367,7 +367,7 @@ jobs:
             print(f"lifecycle {marker}: {app.count(marker)}")
         for marker in ("CONFIG_BUILD", "CONFIG_READY", "NOTIFICATION", "NATIVE_ENTER", "NATIVE_RETURN", "NATIVE_NOT_RUNNING"):
             print(f"startup stage {marker}: {app.count('SHIELD_START_STAGE ' + marker)}")
-        for marker in ("GEO_ASSET", "PORT_IN_USE", "PERMISSION", "MISSING_FILE", "SECURITY", "OTHER"):
+        for marker in ("GEO_ASSET", "PORT_IN_USE", "PERMISSION", "MISSING_FILE", "SECURITY", "INVALID_CONFIG", "INVALID_ARGUMENT", "UNSUPPORTED", "DNS", "ROUTING", "TRANSPORT", "INBOUND", "OUTBOUND", "EMPTY_CONFIG", "TUN", "NETWORK_UNAVAILABLE", "OTHER"):
             print(f"startup error {marker}: {app.count('SHIELD_START_NATIVE_ERROR ' + marker)}")
         for marker in ("UnsatisfiedLinkError", "SecurityException", "IllegalStateException",
                        "FATAL EXCEPTION", "failed to load", "failed to start", "address already in use",
