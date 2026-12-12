@@ -14,7 +14,8 @@ internal object AdaptiveEvidence {
                            val observedAtMs: Long, val health: Health)
     data class Input(val node: String, val configuration: Long, val nowMs: Long,
                      val wantsVpn: Boolean, val networkAvailable: Boolean,
-                     val local: Health, val observations: List<Observation>)
+                     val local: Health, val observations: List<Observation>,
+                     val localObservedAtMs: Long? = null)
     data class Decision(val state: State, val healthyDomains: Int = 0, val failedDomains: Int = 0)
     private const val AGE_MS = 30_000L
     private val idPattern = Regex("[A-Za-z0-9_-]{1,48}")
@@ -25,6 +26,11 @@ internal object AdaptiveEvidence {
         if (!input.wantsVpn) return Decision(State.STOPPED)
         if (!input.networkAvailable) return Decision(State.LOCAL_OFFLINE)
         if (input.local == Health.AUTH_REJECTED) return Decision(State.AUTH_FAILURE)
+        // Missing, future or expired local measurements cannot establish health or outage.
+        // Authentication rejection remains fail-closed until explicitly resolved by the caller.
+        val local = if (input.localObservedAtMs?.let {
+                it >= 0 && it <= input.nowMs && input.nowMs - it <= AGE_MS
+            } == true) input.local else Health.UNKNOWN
         // Each domain has at most one vote. Contradictions within a domain
         // abstain; TCP-only and unknown observations never prove tunnel health.
         val current = input.observations.filter {
@@ -48,10 +54,10 @@ internal object AdaptiveEvidence {
         }
         val state = when {
             conflict || (good > 0 && bad > 0) -> State.CONFLICTING_EVIDENCE
-            input.local == Health.TUNNEL_VERIFIED && bad > 0 -> State.CONFLICTING_EVIDENCE
-            input.local == Health.TUNNEL_VERIFIED -> State.HEALTHY_LOCAL
-            input.local == Health.UNREACHABLE && good >= 2 -> State.PATH_DISAGREEMENT
-            input.local == Health.UNREACHABLE && bad >= 2 -> State.CORROBORATED_UNREACHABLE
+            local == Health.TUNNEL_VERIFIED && bad > 0 -> State.CONFLICTING_EVIDENCE
+            local == Health.TUNNEL_VERIFIED -> State.HEALTHY_LOCAL
+            local == Health.UNREACHABLE && good >= 2 -> State.PATH_DISAGREEMENT
+            local == Health.UNREACHABLE && bad >= 2 -> State.CORROBORATED_UNREACHABLE
             else -> State.INSUFFICIENT_EVIDENCE
         }
         return Decision(state, good, bad)
