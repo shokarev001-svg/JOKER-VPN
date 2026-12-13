@@ -88,3 +88,22 @@ object SessionProtectionPolicy {
                         else State.SESSION_ACTIVE_UNVERIFIED)
     }
 }
+
+/** Existing per-app routing semantics, expressed as an immutable snapshot.
+ * This is a builder plan, not evidence that packets followed that plan.
+ */
+internal object AppRoutingPlan {
+    enum class Mode { EXCLUDE, INCLUDE }
+    data class Plan(val mode: Mode, val packages: Set<String>)
+
+    fun create(enabled: Boolean, bypass: Boolean, selected: Set<String>?, self: String): Plan {
+        if (!enabled || selected.isNullOrEmpty())
+            return Plan(Mode.EXCLUDE, setOf(self))
+        val snapshot = selected.toSet()
+        if (bypass) return Plan(Mode.EXCLUDE, snapshot + self)
+        val included = snapshot - self
+        // Preserve the existing default full VPN routing if no external app remains.
+        return if (included.isEmpty()) Plan(Mode.EXCLUDE, setOf(self))
+               else Plan(Mode.INCLUDE, included)
+    }
+}
