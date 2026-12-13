@@ -1,0 +1,54 @@
+{
+  "version": "2.3.16-shield-test",
+  "version_code": 4000756,
+  "package": "com.joker.vpn.shieldtest.stable",
+  "source_sha": "9423cce8031456978518c0ec376695ab44611dd6",
+  "ci_run_id": 49053936340,
+  "artifact_id": 16650238270,
+  "archive_sha256": "af8ff6ce7bf459c1f25405c38b17abdf09b71f8dd31c4eb6086ffbab95b74b8a",
+  "compile_and_sign": "PASS",
+  "device_verified": false,
+  "release_approved": false,
+  "cases": [
+    {
+      "name": "Installed package and signer match",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "In-place update preserves test profile and settings",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Manual disconnect permits direct traffic when OS policy allows",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Explicit app exclusions on Wi-Fi",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Explicit app exclusions on cellular",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Handover recovery",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Failed core reload bounded retries",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Manual stop cancels recovery",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "DNS IPv4 IPv6 leak checks",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Permission revocation and process death with OS lockdown on and off",
+      "status": "NOT_RUN"
+    }
+  ]
+}
