@@ -42,3 +42,49 @@ object TrafficSafetyPolicy {
         return Decision(State.VERIFIED, true)
     }
 }
+
+
+/**
+ * User-facing mode interpretation only. Does not change Android settings,
+ * enforce routing, initiate recovery or relax TrafficSafetyPolicy.
+ * SESSION_ONLY requires future runtime enforcement and device validation.
+ */
+object SessionProtectionPolicy {
+    enum class Mode { SESSION_ONLY, STRICT }
+    enum class State {
+        DIRECT_ACCESS_EXPECTED, SYSTEM_MANAGED_STOP, SYSTEM_SETTINGS_UNKNOWN,
+        STRICT_SETUP_REQUIRED, MODE_CONFLICT, SESSION_ACTIVE_UNVERIFIED,
+        SESSION_RECOVERY_UNVERIFIED, SESSION_INTERFACE_LOST,
+        STRICT_ACTIVE, STRICT_RECOVERY
+    }
+    data class Input(
+        val mode: Mode,
+        val userWantsVpn: Boolean,
+        val alwaysOn: Boolean?,
+        val lockdown: Boolean?,
+        val interfaceRetained: Boolean,
+        val recoveryNeeded: Boolean
+    )
+    data class Decision(val state: State, val mayReportProtected: Boolean = false)
+
+    fun evaluate(input: Input): Decision {
+        val alwaysOn = input.alwaysOn
+        val lockdown = input.lockdown
+        if (alwaysOn == null || lockdown == null || (!alwaysOn && lockdown))
+            return Decision(State.SYSTEM_SETTINGS_UNKNOWN)
+        if (!input.userWantsVpn) {
+            if (alwaysOn || lockdown) return Decision(State.SYSTEM_MANAGED_STOP)
+            return Decision(if (input.mode == Mode.STRICT) State.STRICT_SETUP_REQUIRED
+                            else State.DIRECT_ACCESS_EXPECTED)
+        }
+        if (input.mode == Mode.STRICT) {
+            if (!alwaysOn || !lockdown) return Decision(State.STRICT_SETUP_REQUIRED)
+            return Decision(if (input.recoveryNeeded || !input.interfaceRetained)
+                State.STRICT_RECOVERY else State.STRICT_ACTIVE)
+        }
+        if (alwaysOn || lockdown) return Decision(State.MODE_CONFLICT)
+        if (!input.interfaceRetained) return Decision(State.SESSION_INTERFACE_LOST)
+        return Decision(if (input.recoveryNeeded) State.SESSION_RECOVERY_UNVERIFIED
+                        else State.SESSION_ACTIVE_UNVERIFIED)
+    }
+}
