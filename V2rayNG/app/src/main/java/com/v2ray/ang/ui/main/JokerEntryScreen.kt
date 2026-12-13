@@ -1,5 +1,8 @@
 package com.v2ray.ang.ui.main
 
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.animateColorAsState
@@ -78,6 +81,35 @@ fun JokerEntryScreen(
     val state by mainViewModel.uiState.collectAsStateWithLifecycle()
     val hasProfile = !state.selectedGuid.isNullOrEmpty()
     val running = state.isRunning
+    var showProtectionInfo by rememberSaveable { mutableStateOf(false) }
+    if (showProtectionInfo) {
+        AlertDialog(
+            onDismissRequest = { showProtectionInfo = false },
+            title = { Text(stringResource(R.string.shield_session_info_title)) },
+            text = { Text(stringResource(R.string.shield_session_info_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showProtectionInfo = false
+                    activity?.let { host ->
+                        try {
+                            host.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            Toast.makeText(host, R.string.shield_session_info_unavailable, Toast.LENGTH_LONG).show()
+                        } catch (_: SecurityException) {
+                            Toast.makeText(host, R.string.shield_session_info_unavailable, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }, enabled = activity != null) {
+                    Text(stringResource(R.string.shield_session_info_settings))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showProtectionInfo = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
+    }
     var showSupport by remember { mutableStateOf(false) }
     if (showSupport) {
         JokerSupportDialog(state, onDismiss = { showSupport = false })
@@ -181,6 +213,11 @@ fun JokerEntryScreen(
                         Text(stringResource(R.string.connection_test_pending), textAlign = TextAlign.Center)
                     }
                 }
+            }
+            OutlinedButton(onClick = { showProtectionInfo = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = JokerGold)) {
+                Text(stringResource(R.string.shield_session_info_title))
             }
             OutlinedButton(onClick = { showSupport = true },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
