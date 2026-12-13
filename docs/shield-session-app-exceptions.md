@@ -21,3 +21,17 @@ Gosuslugi, SberBank Online, Avito, T-Bank and VTB. Examples only; do not identif
 - Before and after updating, compare whether a test profile is present, selected profile remains selected, app-routing mode and selected exceptions persist, and connection can be established. Use synthetic profiles for automated tests; never collect keys, tokens, credentials or banking data. Production activation and subscription preservation require separate tests on the production package.
 - Exercise manual disconnect with Android lockdown disabled only after explicit user consent, then test direct app access and nonexcluded traffic separately. Restore the user's preferred Android settings afterwards. An unexpected process death with lockdown disabled may expose traffic; do not mark session-only protection verified from a normal disconnect test.
 - Do not require downgrade/uninstall to recover. Stop rollout on incompatibility or failed retention; prepare a forward fix. Keep current production release untouched.
+
+## Retained-interface recovery acceptance (not run)
+This change is newer than the signed candidate from run 49051603775; that APK must not be used to claim this recovery behavior.
+
+| ID | Action / fault | Required observation |
+| --- | --- | --- |
+| SR01 | Manually disconnect while VPN works | Session ends, no late recovery; direct access returns only when OS lockdown and always-on permit it. |
+| SR02 | Lose upstream during active VPN, restore same network | Existing tunnel interface remains; no unexpected direct packets from nonexcluded test apps; connection recovers or visibly reports failure. |
+| SR03 | Induce core reload failure on isolated test profile, then change upstream | Retry may use only the same valid retained interface and current profile. No replacement interface or unrelated session. |
+| SR04 | Explicit stop during failed-core recovery | Stop reservation takes priority; no late success or automatic reconnect from the obsolete session. |
+| SR05 | Revoke permission or destroy service | No recovery from obsolete interface. Record OS lockdown state; without lockdown direct access may occur. |
+| SR06 | Wi-Fi to cellular and back with user-selected exclusions | Check IPv4, IPv6 and DNS independently for included and excluded test apps; no automatic change to selection. |
+
+Use controlled test apps and synthetic profiles; UI status is not packet-level proof. Record each result as NOT_RUN until measured on an authorized device. If a failure needs another software change, issue a new higher-version signed candidate instead of publishing different APK contents under the same update identity.
