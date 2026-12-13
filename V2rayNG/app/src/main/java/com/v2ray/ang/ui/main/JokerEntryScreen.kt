@@ -48,6 +48,7 @@ fun JokerEntryScreen(
     mainViewModel: MainViewModel,
     onAction: (MainAction) -> Unit,
     onNavigate: (MainDestination) -> Unit,
+    onStopSession: () -> Unit,
 ) {
     var advanced by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = advanced) { advanced = false }
@@ -86,7 +87,18 @@ fun JokerEntryScreen(
         AlertDialog(
             onDismissRequest = { showProtectionInfo = false },
             title = { Text(stringResource(R.string.shield_session_info_title)) },
-            text = { Text(stringResource(R.string.shield_session_info_body)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.shield_session_info_body))
+                    Text(stringResource(R.string.shield_session_stop_note))
+                    OutlinedButton(onClick = {
+                        showProtectionInfo = false
+                        onStopSession()
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.shield_session_stop))
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showProtectionInfo = false
