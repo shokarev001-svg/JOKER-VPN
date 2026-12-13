@@ -42,6 +42,7 @@ fun main() {
                 }
     println("TrafficSafetyPolicy: $checks scenarios passed")
     checkSessionProtectionModes()
+    checkAppRoutingPlans()
 }
 
 private fun checkSessionProtectionModes() {
@@ -85,4 +86,31 @@ private fun checkSessionProtectionModes() {
                                 check(!wants && mode == session && always == false && lock == false)
                         }
     println("SessionProtectionPolicy: 17 specific and 144 exhaustive status scenarios checked")
+}
+
+private fun checkAppRoutingPlans() {
+    val self = "test.vpn"
+    val selected = mutableSetOf("test.bank", "test.public")
+    val original = selected.toSet()
+    val exclude = AppRoutingPlan.Mode.EXCLUDE
+    val include = AppRoutingPlan.Mode.INCLUDE
+    for (bypass in listOf(false, true)) {
+        check(AppRoutingPlan.create(false, bypass, selected, self) ==
+            AppRoutingPlan.Plan(exclude, setOf(self)))
+        for (empty in listOf(null, emptySet<String>())) {
+            check(AppRoutingPlan.create(true, bypass, empty, self) ==
+                AppRoutingPlan.Plan(exclude, setOf(self)))
+        }
+    }
+    val direct = AppRoutingPlan.create(true, true, selected, self)
+    check(direct == AppRoutingPlan.Plan(exclude, original + self))
+    check(selected == original)
+    val only = AppRoutingPlan.create(true, false, selected + self, self)
+    check(only == AppRoutingPlan.Plan(include, original))
+    check(AppRoutingPlan.create(true, false, setOf(self), self) ==
+        AppRoutingPlan.Plan(exclude, setOf(self)))
+    selected.clear()
+    check(direct.packages == original + self)
+    check(only.packages == original)
+    println("AppRoutingPlan: 12 assertions passed")
 }
