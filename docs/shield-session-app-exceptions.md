@@ -10,3 +10,6 @@ Owner-approved use case (2026-12-13): direct access to selected installed apps, 
 - Keep existing profiles, credentials and membership unchanged. No production rollout until reviewed and device-tested.
 
 The home shortcut and disclosure reuse the existing settings screen. This is not a new routing engine or evidence of session-only leak prevention.
+
+## Owner's example selection for device testing
+Gosuslugi, SberBank Online, Avito, T-Bank and VTB. Examples only; do not identify packages by display name or auto-enable exclusions. Verify installed app identity and obtain explicit selection in the device UI. Check that removing an exclusion returns that app to default routing after reconnect. The selection in the chat preview is not a device configuration or a passed test.
