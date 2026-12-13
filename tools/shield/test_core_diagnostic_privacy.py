@@ -229,5 +229,31 @@ class NativeMutationAdmissionWiringTests(unittest.TestCase):
         self.assertLess(reload.index("nativeOperations.tryBegin(NativeOperationGate.Kind.RELOAD)"), reload.index("coreController.stopLoop()"))
         self.assertIn("finally {\n            nativeOperations.finish(operation)\n            reloadGate.release()", reload)
 
+class AppRoutingWiringTests(unittest.TestCase):
+    def test_builder_uses_explicit_plan_and_safe_empty_include_fallback(self):
+        source = (SOURCE.parent.parent / "service" / "CoreVpnService.kt").read_text(encoding="utf-8")
+        routing = source.split("private fun configurePerAppProxy(builder: Builder)", 1)[1].split("private fun runTun2socks", 1)[0]
+        self.assertIn("AppRoutingPlan.create(", routing)
+        self.assertIn("AppRoutingPlan.Mode.EXCLUDE -> builder.addDisallowedApplication(packageName)", routing)
+        self.assertIn("AppRoutingPlan.Mode.INCLUDE -> builder.addAllowedApplication(packageName)", routing)
+        self.assertIn("if (plan.mode == AppRoutingPlan.Mode.INCLUDE && applied == 0)", routing)
+        self.assertIn("builder.addDisallowedApplication(BuildConfig.APPLICATION_ID)", routing)
+        self.assertNotIn("encodeSettings", routing)
+
+    def test_both_routing_switches_request_reapplication(self):
+        source = (SOURCE.parent.parent / "ui" / "perappproxy" / "PerAppProxyViewModel.kt").read_text(encoding="utf-8")
+        for method, key in (("setPerAppProxyEnabled", "PREF_PER_APP_PROXY"),
+                            ("setBypassAppsEnabled", "PREF_BYPASS_APPS")):
+            block = source.split("fun " + method + "(enabled: Boolean)", 1)[1].split("\n    }", 1)[0]
+            self.assertLess(block.index("MmkvManager.encodeSettings(AppConfig." + key),
+                            block.index("SettingsChangeManager.makeRestartService()"))
+
+    def test_home_shortcut_is_explicit_and_does_not_change_routing(self):
+        source = (SOURCE.parent.parent / "ui" / "main" / "JokerEntryScreen.kt").read_text(encoding="utf-8")
+        dialog = source.split("if (showExceptionsInfo)", 1)[1].split("var showSupport", 1)[0]
+        self.assertIn("onNavigate(MainDestination.PerAppProxy)", dialog)
+        self.assertIn("enabled = !running", dialog)
+        self.assertNotIn("encodeSettings", dialog)
+
 if __name__ == "__main__":
     unittest.main()
