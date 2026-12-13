@@ -6,4 +6,6 @@
     <string name="shield_session_info_unavailable">Open VPN settings manually in Android Settings.</string>
     <string name="shield_session_stop">End VPN session</string>
     <string name="shield_session_stop_note">End the current session and cancel its recovery. Android always-on VPN may restart it; system lockdown remains in force.</string>
+    <string name="shield_app_exceptions">App exceptions</string>
+    <string name="shield_app_exceptions_note">To send selected apps directly, enable per-app routing and bypass mode, then select the apps. They will use your normal IP address. Android lockdown may block excluded apps. Disconnect before changing routes, then reconnect to apply the selection. No apps are excluded automatically.</string>
 </resources>
