@@ -41,4 +41,76 @@ fun main() {
                     verify(valid.copy(tunnel = t, dns = d, ipv4 = v4, ipv6 = v6), expected)
                 }
     println("TrafficSafetyPolicy: $checks scenarios passed")
+    checkSessionProtectionModes()
+    checkAppRoutingPlans()
+}
+
+private fun checkSessionProtectionModes() {
+    val policy = SessionProtectionPolicy
+    val session = SessionProtectionPolicy.Mode.SESSION_ONLY
+    val strict = SessionProtectionPolicy.Mode.STRICT
+    val s = SessionProtectionPolicy.Input(session, true, false, false, true, false)
+    fun expect(input: SessionProtectionPolicy.Input, state: SessionProtectionPolicy.State) {
+        val result = policy.evaluate(input)
+        check(result.state == state)
+        check(!result.mayReportProtected)
+    }
+    expect(s, SessionProtectionPolicy.State.SESSION_ACTIVE_UNVERIFIED)
+    expect(s.copy(recoveryNeeded = true), SessionProtectionPolicy.State.SESSION_RECOVERY_UNVERIFIED)
+    expect(s.copy(interfaceRetained = false), SessionProtectionPolicy.State.SESSION_INTERFACE_LOST)
+    expect(s.copy(userWantsVpn = false, recoveryNeeded = true), SessionProtectionPolicy.State.DIRECT_ACCESS_EXPECTED)
+    expect(s.copy(userWantsVpn = false, alwaysOn = true, lockdown = true), SessionProtectionPolicy.State.SYSTEM_MANAGED_STOP)
+    expect(s.copy(userWantsVpn = false, alwaysOn = true), SessionProtectionPolicy.State.SYSTEM_MANAGED_STOP)
+    expect(s.copy(alwaysOn = true, lockdown = true), SessionProtectionPolicy.State.MODE_CONFLICT)
+    expect(s.copy(alwaysOn = true), SessionProtectionPolicy.State.MODE_CONFLICT)
+    expect(s.copy(lockdown = true), SessionProtectionPolicy.State.SYSTEM_SETTINGS_UNKNOWN)
+    expect(s.copy(alwaysOn = null), SessionProtectionPolicy.State.SYSTEM_SETTINGS_UNKNOWN)
+    expect(s.copy(lockdown = null, userWantsVpn = false), SessionProtectionPolicy.State.SYSTEM_SETTINGS_UNKNOWN)
+    expect(s.copy(mode = strict), SessionProtectionPolicy.State.STRICT_SETUP_REQUIRED)
+    expect(s.copy(mode = strict, userWantsVpn = false), SessionProtectionPolicy.State.STRICT_SETUP_REQUIRED)
+    val st = s.copy(mode = strict, alwaysOn = true, lockdown = true)
+    expect(st, SessionProtectionPolicy.State.STRICT_ACTIVE)
+    expect(st.copy(recoveryNeeded = true), SessionProtectionPolicy.State.STRICT_RECOVERY)
+    expect(st.copy(interfaceRetained = false), SessionProtectionPolicy.State.STRICT_RECOVERY)
+    expect(st.copy(userWantsVpn = false), SessionProtectionPolicy.State.SYSTEM_MANAGED_STOP)
+    for (mode in SessionProtectionPolicy.Mode.entries)
+        for (wants in listOf(false, true))
+            for (always in listOf(null, false, true))
+                for (lock in listOf(null, false, true))
+                    for (retained in listOf(false, true))
+                        for (recovery in listOf(false, true)) {
+                            val input = SessionProtectionPolicy.Input(mode, wants, always, lock, retained, recovery)
+                            val result = policy.evaluate(input)
+                            check(!result.mayReportProtected)
+                            if (result.state == SessionProtectionPolicy.State.DIRECT_ACCESS_EXPECTED)
+                                check(!wants && mode == session && always == false && lock == false)
+                        }
+    println("SessionProtectionPolicy: 17 specific and 144 exhaustive status scenarios checked")
+}
+
+private fun checkAppRoutingPlans() {
+    val self = "test.vpn"
+    val selected = mutableSetOf("test.bank", "test.public")
+    val original = selected.toSet()
+    val exclude = AppRoutingPlan.Mode.EXCLUDE
+    val include = AppRoutingPlan.Mode.INCLUDE
+    for (bypass in listOf(false, true)) {
+        check(AppRoutingPlan.create(false, bypass, selected, self) ==
+            AppRoutingPlan.Plan(exclude, setOf(self)))
+        for (empty in listOf(null, emptySet<String>())) {
+            check(AppRoutingPlan.create(true, bypass, empty, self) ==
+                AppRoutingPlan.Plan(exclude, setOf(self)))
+        }
+    }
+    val direct = AppRoutingPlan.create(true, true, selected, self)
+    check(direct == AppRoutingPlan.Plan(exclude, original + self))
+    check(selected == original)
+    val only = AppRoutingPlan.create(true, false, selected + self, self)
+    check(only == AppRoutingPlan.Plan(include, original))
+    check(AppRoutingPlan.create(true, false, setOf(self), self) ==
+        AppRoutingPlan.Plan(exclude, setOf(self)))
+    selected.clear()
+    check(direct.packages == original + self)
+    check(only.packages == original)
+    println("AppRoutingPlan: 12 assertions passed")
 }

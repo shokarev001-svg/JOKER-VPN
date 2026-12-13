@@ -229,5 +229,67 @@ class NativeMutationAdmissionWiringTests(unittest.TestCase):
         self.assertLess(reload.index("nativeOperations.tryBegin(NativeOperationGate.Kind.RELOAD)"), reload.index("coreController.stopLoop()"))
         self.assertIn("finally {\n            nativeOperations.finish(operation)\n            reloadGate.release()", reload)
 
+class AppRoutingWiringTests(unittest.TestCase):
+    def test_builder_uses_explicit_plan_and_safe_empty_include_fallback(self):
+        source = (SOURCE.parent.parent / "service" / "CoreVpnService.kt").read_text(encoding="utf-8")
+        routing = source.split("private fun configurePerAppProxy(builder: Builder)", 1)[1].split("private fun runTun2socks", 1)[0]
+        self.assertIn("AppRoutingPlan.create(", routing)
+        self.assertIn("AppRoutingPlan.Mode.EXCLUDE -> builder.addDisallowedApplication(packageName)", routing)
+        self.assertIn("AppRoutingPlan.Mode.INCLUDE -> builder.addAllowedApplication(packageName)", routing)
+        self.assertIn("if (plan.mode == AppRoutingPlan.Mode.INCLUDE && applied == 0)", routing)
+        self.assertIn("builder.addDisallowedApplication(BuildConfig.APPLICATION_ID)", routing)
+        self.assertNotIn("encodeSettings", routing)
+
+    def test_both_routing_switches_request_reapplication(self):
+        source = (SOURCE.parent.parent / "ui" / "perappproxy" / "PerAppProxyViewModel.kt").read_text(encoding="utf-8")
+        for method, key in (("setPerAppProxyEnabled", "PREF_PER_APP_PROXY"),
+                            ("setBypassAppsEnabled", "PREF_BYPASS_APPS")):
+            block = source.split("fun " + method + "(enabled: Boolean)", 1)[1].split("\n    }", 1)[0]
+            self.assertLess(block.index("MmkvManager.encodeSettings(AppConfig." + key),
+                            block.index("SettingsChangeManager.makeRestartService()"))
+
+    def test_home_shortcut_is_explicit_and_does_not_change_routing(self):
+        source = (SOURCE.parent.parent / "ui" / "main" / "JokerEntryScreen.kt").read_text(encoding="utf-8")
+        dialog = source.split("if (showExceptionsInfo)", 1)[1].split("var showSupport", 1)[0]
+        self.assertIn("onNavigate(MainDestination.PerAppProxy)", dialog)
+        self.assertIn("enabled = !running", dialog)
+        self.assertNotIn("encodeSettings", dialog)
+
+class RetainedVpnRecoveryTests(unittest.TestCase):
+    def test_stopped_core_recovery_requires_same_valid_vpn_interface(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        reload = source.split("private fun reloadCore(): Boolean {", 1)[1].split("fun queryAllOutboundTrafficStats", 1)[0]
+        self.assertIn("service is CoreVpnService &&", reload)
+        self.assertIn("currentVpnInterface === retainedInterface", reload)
+        self.assertIn("retainedInterface.fileDescriptor.valid()", reload)
+        self.assertIn("if (!isRunning() && !retainedVpnAvailable()) return false", reload)
+        self.assertIn("if (service is CoreVpnService && !retainedVpnAvailable()) return false", reload)
+        self.assertNotIn("builder.establish()", reload)
+
+    def test_recovery_checks_admission_and_reports_only_current_success(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        reload = source.split("private fun reloadCore(): Boolean {", 1)[1].split("fun queryAllOutboundTrafficStats", 1)[0]
+        self.assertIn("nativeOperations.mayContinue(operation)", reload)
+        self.assertIn("if (isRunning()) coreController.stopLoop()", reload)
+        self.assertLess(reload.index("if (!stillCurrent() || !isRunning()) return false"),
+                        reload.index("MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS"))
+        self.assertIn("if (recoveringStoppedCore)", reload)
+
+class BoundedHandoverRetryTests(unittest.TestCase):
+    def test_retry_limit_and_generation_checks(self):
+        monitor = (SOURCE.parent.parent / "service" / "NetworkMonitor.kt").read_text(encoding="utf-8")
+        retry = monitor.split("for (waitMs in listOf(2000L, 5000L))", 1)[1]
+        guard = "!registered || !upstream.isCurrent(network, ticket) || !shouldRetryHandover()"
+        self.assertEqual(retry.count(guard), 2)
+        self.assertLess(retry.index(guard), retry.index("kotlinx.coroutines.delay(waitMs)"))
+        self.assertLess(retry.rindex(guard), retry.index("onHandover()"))
+
+    def test_retry_requires_current_vpn_session_and_stopped_core(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        callback = source.split("shouldRetryHandover = {", 1)[1].split("onTopologyChanged", 1)[0]
+        for token in ("monitorIsCurrent()", "service is CoreVpnService", "!isRunning()",
+                      "descriptor.fileDescriptor.valid()", "runningProfileGuid != null"):
+            self.assertIn(token, callback)
+
 if __name__ == "__main__":
     unittest.main()

@@ -146,6 +146,7 @@ class MainActivity : HelperBaseComponentActivity() {
                 }
             },
             onNavigate = { route -> navigateTo(route) },
+            onStopSession = { LauncherManager.stopService(this) },
         )
     }
 

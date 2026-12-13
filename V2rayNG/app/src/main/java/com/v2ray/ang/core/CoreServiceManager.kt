@@ -320,6 +320,12 @@ object CoreServiceManager {
                 if (monitorIsCurrent()) control.setUnderlyingNetworks(networks)
             },
             onHandover = { if (monitorIsCurrent()) reloadCore() },
+            shouldRetryHandover = {
+                monitorIsCurrent() && service is CoreVpnService && !isRunning() &&
+                    currentVpnInterface?.let { descriptor ->
+                        runCatching { descriptor.fileDescriptor.valid() }.getOrDefault(false)
+                    } == true && runningProfileGuid != null
+            },
             onTopologyChanged = { available ->
                 if (monitorIsCurrent()) {
                     probeEpoch.invalidate()
@@ -343,18 +349,26 @@ object CoreServiceManager {
     private fun reloadCore(): Boolean {
         val epoch = lifecycleEpoch.capture()
         val service = getService() ?: return false
-        if (!isRunning()) return false
+        // A failed previous reload can leave a live VPN interface with a stopped core.
+        // Retry only within that existing VPN session; never recreate a closed TUN here.
+        val retainedInterface = currentVpnInterface
+        fun retainedVpnAvailable() = service is CoreVpnService &&
+            retainedInterface != null && currentVpnInterface === retainedInterface &&
+            runCatching { retainedInterface.fileDescriptor.valid() }.getOrDefault(false)
+        if (!isRunning() && !retainedVpnAvailable()) return false
         val guid = runningProfileGuid ?: return false
         val operation = nativeOperations.tryBegin(NativeOperationGate.Kind.RELOAD) ?: return false
         if (!reloadGate.tryAcquire()) {
             nativeOperations.finish(operation)
             return false
         }
-        fun stillCurrent() = lifecycleEpoch.isCurrent(epoch) && getService() === service && runningProfileGuid == guid
+        fun stillCurrent() = nativeOperations.mayContinue(operation) &&
+            lifecycleEpoch.isCurrent(epoch) && getService() === service && runningProfileGuid == guid
 
         return try {
-            if (!stillCurrent() || !isRunning()) return false
+            if (!stillCurrent() || (!isRunning() && !retainedVpnAvailable())) return false
             val tunFd = currentVpnInterface
+            val recoveringStoppedCore = !isRunning()
 
             shieldRecoveryAdmission.cancel()
             probeEpoch.invalidate()
@@ -363,12 +377,20 @@ object CoreServiceManager {
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_STARTED)
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
 
-            coreController.stopLoop()
+            // A stop reservation can precede lifecycle invalidation. Recheck
+            // both before stopping the core and before relaunching it. An
+            // already executing native call remains non-interruptible.
             if (!stillCurrent()) return false
+            if (isRunning()) coreController.stopLoop()
+            if (!stillCurrent()) return false
+            if (service is CoreVpnService && !retainedVpnAvailable()) return false
             launchCore(service, tunFd, guid, isReload = true)
             // Never report a completed reload for a revoked or superseded session.
             if (!stillCurrent() || !isRunning()) return false
 
+            if (recoveringStoppedCore) {
+                MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
+            }
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_SUCCEEDED)
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
             true

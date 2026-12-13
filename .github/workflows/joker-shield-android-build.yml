@@ -5,6 +5,7 @@ on:
       - feature/joker-global-resilience-v1
       - shield/private-diagnostics-v2
       - shield/android-bound-service-stop-lab
+      - shield/session-kill-switch-policy
     paths:
       - 'V2rayNG/**'
       - '.github/workflows/joker-shield-android-build.yml'
@@ -13,7 +14,7 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-bound-service-stop-lab'))
+    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-bound-service-stop-lab' || github.ref == 'refs/heads/shield/session-kill-switch-policy'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -106,6 +107,7 @@ jobs:
         JOKER_ACTIVATION_URL: ""
         JOKER_SUPPORT_ENABLED: "false"
         SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-bound-service-stop-lab' }}
+        SHIELD_SESSION_CHECK: ${{ github.ref == 'refs/heads/shield/session-kill-switch-policy' }}
       run: |
         set -eu
         python3 - <<'PY'
@@ -116,6 +118,8 @@ jobs:
         marker = "    buildTypes {"
         assert s.count(marker) == 1
         suffix = ".shieldtest.emulator" if os.environ["SHIELD_EMULATOR"] == "true" else ".shieldtest.stable"
+        if os.environ["SHIELD_SESSION_CHECK"] == "true":
+            suffix = ".shieldtest.sessioncheck"
         s = s.replace(marker, marker + '\n        debug { applicationIdSuffix = "' + suffix + '"; versionNameSuffix = "-shield-test" }', 1)
         p.write_text(s)
         labels = Path("app/src/main/res/values/strings.xml")
@@ -212,6 +216,13 @@ jobs:
         abi = re.findall(r"^native-code:\s*(.*?)\s*$", badging, re.M)
         if abi != ["'arm64-v8a'"]:
             raise SystemExit("Expected exactly the ARM64 test ABI")
+        import sys
+        sys.path.insert(0, "tools/shield")
+        from device_evidence_bootstrap import check_stable_test_update
+        identity = check_stable_test_update(
+            badging, (root / "signing-certificate.txt").read_text())
+        version_code = identity["version_code"]
+        version_name = identity["version_name"]
         source = os.environ["GITHUB_SHA"]
         if not re.fullmatch(r"[0-9a-f]{40}", source):
             raise SystemExit("Invalid source SHA")
@@ -223,6 +234,8 @@ jobs:
             "ci_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
             "package": "com.joker.vpn.shieldtest.stable",
             "abi": "arm64-v8a",
+            "version_code": int(version_code),
+            "version_name": version_name,
             "apk_sha256": digest,
             "apk_bytes": apk.stat().st_size,
             "scope": "isolated_test_build",

@@ -1,0 +1,84 @@
+{
+  "version": "2.3.16-shield-test",
+  "version_code": 4000756,
+  "package": "com.joker.vpn.shieldtest.stable",
+  "source_sha": "9423cce8031456978518c0ec376695ab44611dd6",
+  "ci_run_id": 49053936340,
+  "artifact_id": 16650238270,
+  "archive_sha256": "af8ff6ce7bf459c1f25405c38b17abdf09b71f8dd31c4eb6086ffbab95b74b8a",
+  "compile_and_sign": "PASS",
+  "device_verified": false,
+  "release_approved": false,
+  "cases": [
+    {
+      "name": "Installed package and signer match",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "In-place update preserves test profile and settings",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Manual disconnect permits direct traffic when OS policy allows",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Explicit app exclusions on Wi-Fi",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Explicit app exclusions on cellular",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Handover recovery",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Failed core reload bounded retries",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Manual stop cancels recovery",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "DNS IPv4 IPv6 leak checks",
+      "status": "NOT_RUN"
+    },
+    {
+      "name": "Permission revocation and process death with OS lockdown on and off",
+      "status": "NOT_RUN"
+    }
+  ],
+  "field_checkpoint": {
+    "date": "2026-12-13",
+    "stage": "24-hour stability observation",
+    "version_seen_in_android_settings": "2.3.16-shield-test",
+    "evidence_type": "Owner reports and screenshots in chat; not instrumented packet capture",
+    "observed_settings": {
+      "always_on": "enabled at last settings check",
+      "block_without_vpn": "disabled for app-exclusion test; owner reported success afterwards"
+    },
+    "observations": [
+      "VPN connected after update; profile appears retained, full settings and subscription retention not verified",
+      "Avito initially could not load with Android lockdown enabled; owner reports Avito, Gosuslugi, Sberbank and YouTube working after disabling lockdown",
+      "Owner reports successful Wi-Fi/cellular switching, normal internet after manual disconnect, and recovery after airplane mode",
+      "Browser IPv4 matched VPN endpoint before and after airplane-mode test; WebRTC showed VPN endpoint and private address",
+      "Cloudflare DNS resolvers observed; no ISP resolver visible in screenshots; IPv6 test unavailable"
+    ],
+    "limitations": [
+      "Per-app direct routing not independently measured",
+      "No continuous capture during reconnect; transient leaks not ruled out",
+      "No verified process-death kill switch with Android lockdown disabled",
+      "Bounded retry fault injection not run",
+      "Resistance to IP blocking not verified",
+      "Official release not approved"
+    ],
+    "next_steps": [
+      "Owner uses existing version for 24 hours, reports disruptions, unexpected reconnects, and app failures",
+      "Keep working configuration unchanged unless troubleshooting or restoring privacy protections is needed",
+      "Review stability, verify packet-level leak behavior and remaining acceptance cases before release"
+    ]
+  }
+}

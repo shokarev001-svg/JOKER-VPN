@@ -8,9 +8,12 @@ import kotlin.concurrent.thread
 fun main() {
     val gate = NativeOperationGate()
     val start = checkNotNull(gate.tryBegin(NativeOperationGate.Kind.START))
+    check(gate.mayContinue(start))
     check(gate.tryBegin(NativeOperationGate.Kind.RELOAD) == null)
     val stop = checkNotNull(gate.requestStop())
     check(gate.stopPendingOrActive())
+    check(!gate.mayContinue(start))
+    check(!gate.mayContinue(stop))
     check(gate.requestStop() == null)
     check(!gate.tryBeginStop(stop))
     check(!gate.finish(stop))
@@ -26,7 +29,10 @@ fun main() {
     check(!gate.stopPendingOrActive())
     check(!gate.tryBeginStop(stop))
     val reload = checkNotNull(gate.tryBegin(NativeOperationGate.Kind.RELOAD))
+    check(gate.mayContinue(reload))
+    check(!gate.mayContinue(start))
     val nextStop = checkNotNull(gate.requestStop())
+    check(!gate.mayContinue(reload))
     check(!gate.tryBeginStop(stop))
     check(gate.finish(reload))
     check(gate.tryBeginStop(nextStop))
@@ -59,11 +65,12 @@ fun main() {
         check(admitted.get() == 1)
         val pending = checkNotNull(concurrent.requestStop())
         check(!concurrent.tryBeginStop(pending))
+        check(!concurrent.mayContinue(pending))
         release.countDown()
         workers.forEach { it.join(5000); check(!it.isAlive) }
         check(concurrent.tryBegin(NativeOperationGate.Kind.START) == null)
         check(concurrent.tryBeginStop(pending))
         check(concurrent.finish(pending))
     }
-    println("Native mutation admission checks passed; 40 concurrent rounds; runtime not wired")
+    println("Native mutation admission checks passed; 40 concurrent rounds; continuation guard checked")
 }

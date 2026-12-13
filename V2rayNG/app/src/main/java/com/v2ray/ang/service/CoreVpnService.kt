@@ -21,6 +21,7 @@ import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.joker.shield.AppRoutingPlan
 import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
 import com.v2ray.ang.root.RootLanSharing
 import com.v2ray.ang.util.LogUtil
@@ -300,37 +301,28 @@ class CoreVpnService : VpnService(), ServiceControl {
      * @param builder The VPN Builder to configure.
      */
     private fun configurePerAppProxy(builder: Builder) {
-        val selfPackageName = BuildConfig.APPLICATION_ID
-
-        // If per-app proxy is not enabled, disallow the VPN service's own package and return
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY) == false) {
-            builder.addDisallowedApplication(selfPackageName)
-            return
-        }
-
-        // If no apps are selected, disallow the VPN service's own package and return
-        val apps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
-        if (apps.isNullOrEmpty()) {
-            builder.addDisallowedApplication(selfPackageName)
-            return
-        }
-
-        val bypassApps = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS)
-        // Handle the VPN service's own package according to the mode
-        if (bypassApps) apps.add(selfPackageName) else apps.remove(selfPackageName)
-
-        apps.forEach {
+        val plan = AppRoutingPlan.create(
+            enabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY),
+            bypass = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS),
+            selected = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET),
+            self = BuildConfig.APPLICATION_ID
+        )
+        var applied = 0
+        plan.packages.forEach { packageName ->
             try {
-                if (bypassApps) {
-                    // In bypass mode, disallow the selected apps
-                    builder.addDisallowedApplication(it)
-                } else {
-                    // In proxy mode, only allow the selected apps
-                    builder.addAllowedApplication(it)
+                when (plan.mode) {
+                    AppRoutingPlan.Mode.EXCLUDE -> builder.addDisallowedApplication(packageName)
+                    AppRoutingPlan.Mode.INCLUDE -> builder.addAllowedApplication(packageName)
                 }
-            } catch (e: PackageManager.NameNotFoundException) {
-                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to configure app", e)
+                applied++
+            } catch (_: PackageManager.NameNotFoundException) {
+                LogUtil.w(AppConfig.TAG, "StartCore-VPN: Selected application unavailable")
             }
+        }
+        // An include list with no installed matches must not silently become
+        // unrestricted routing. No allow rule was installed in this case.
+        if (plan.mode == AppRoutingPlan.Mode.INCLUDE && applied == 0) {
+            builder.addDisallowedApplication(BuildConfig.APPLICATION_ID)
         }
     }
 
