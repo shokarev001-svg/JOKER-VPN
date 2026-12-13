@@ -27,6 +27,7 @@ class NetworkMonitor(
     private val connectivity: ConnectivityManager,
     private val onUnderlyingNetworksChanged: (Array<Network>?) -> Unit,
     private val onHandover: () -> Unit,
+    private val shouldRetryHandover: () -> Boolean = { false },
     private val onTopologyChanged: (Boolean) -> Unit = {},
 ) {
     private companion object {
@@ -118,7 +119,16 @@ class NetworkMonitor(
         handoverJob = CoroutineScope(Dispatchers.IO).launch {
             try {
                 delay(HANDOVER_DEBOUNCE_MS)
-                if (registered && upstream.isCurrent(network, ticket)) onHandover()
+                if (!registered || !upstream.isCurrent(network, ticket)) return@launch
+                onHandover()
+                // At most two additional attempts on the same upstream generation.
+                // Cancellation and the session callback both gate each retry.
+                for (waitMs in listOf(2000L, 5000L)) {
+                    if (!registered || !upstream.isCurrent(network, ticket) || !shouldRetryHandover()) break
+                    kotlinx.coroutines.delay(waitMs)
+                    if (!registered || !upstream.isCurrent(network, ticket) || !shouldRetryHandover()) break
+                    onHandover()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
