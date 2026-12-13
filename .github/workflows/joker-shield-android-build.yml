@@ -216,10 +216,13 @@ jobs:
         abi = re.findall(r"^native-code:\s*(.*?)\s*$", badging, re.M)
         if abi != ["'arm64-v8a'"]:
             raise SystemExit("Expected exactly the ARM64 test ABI")
-        versions = re.findall(r"^package: name='com\.joker\.vpn\.shieldtest\.stable' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.M)
-        if len(versions) != 1 or int(versions[0][0]) <= 4000754:
-            raise SystemExit("Stable Shield test update must exceed verified baseline versionCode 4000754")
-        version_code, version_name = versions[0]
+        import sys
+        sys.path.insert(0, "tools/shield")
+        from device_evidence_bootstrap import check_stable_test_update
+        identity = check_stable_test_update(
+            badging, (root / "signing-certificate.txt").read_text())
+        version_code = identity["version_code"]
+        version_name = identity["version_name"]
         source = os.environ["GITHUB_SHA"]
         if not re.fullmatch(r"[0-9a-f]{40}", source):
             raise SystemExit("Invalid source SHA")
