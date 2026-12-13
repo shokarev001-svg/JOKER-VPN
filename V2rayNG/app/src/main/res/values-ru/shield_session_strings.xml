@@ -4,4 +4,6 @@
     <string name="shield_session_info_body">Настройка Android «Блокировать соединения без VPN» перекрывает интернет даже после ручного отключения. Постоянная VPN может перезапустить службу. Управляйте обеими настройками в разделе VPN системы Android. Умная защита только во время подключения ещё разрабатывается: отсутствие утечек не гарантируется, особенно при аварийном завершении процесса VPN.</string>
     <string name="shield_session_info_settings">Настройки VPN Android</string>
     <string name="shield_session_info_unavailable">Откройте раздел VPN в настройках Android вручную.</string>
+    <string name="shield_session_stop">Завершить сеанс VPN</string>
+    <string name="shield_session_stop_note">Завершает текущий сеанс и отменяет его восстановление. Постоянная VPN Android может запустить его снова; системная блокировка остаётся включённой, если она настроена.</string>
 </resources>
