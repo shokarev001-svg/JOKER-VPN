@@ -49,7 +49,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Opt-in staging experiment; existing release builds are unchanged.
+            // Enable only for a separately tested artifact: -PjokerStagingMinify=true
+            val stagingMinify = providers.gradleProperty("jokerStagingMinify").orElse("false").get()
+            require(stagingMinify in listOf("true", "false")) { "jokerStagingMinify must be true or false" }
+            isMinifyEnabled = stagingMinify == "true"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
