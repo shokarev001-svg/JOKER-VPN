@@ -255,5 +255,25 @@ class AppRoutingWiringTests(unittest.TestCase):
         self.assertIn("enabled = !running", dialog)
         self.assertNotIn("encodeSettings", dialog)
 
+class RetainedVpnRecoveryTests(unittest.TestCase):
+    def test_stopped_core_recovery_requires_same_valid_vpn_interface(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        reload = source.split("private fun reloadCore(): Boolean {", 1)[1].split("fun queryAllOutboundTrafficStats", 1)[0]
+        self.assertIn("service is CoreVpnService &&", reload)
+        self.assertIn("currentVpnInterface === retainedInterface", reload)
+        self.assertIn("retainedInterface.fileDescriptor.valid()", reload)
+        self.assertIn("if (!isRunning() && !retainedVpnAvailable()) return false", reload)
+        self.assertIn("if (service is CoreVpnService && !retainedVpnAvailable()) return false", reload)
+        self.assertNotIn("builder.establish()", reload)
+
+    def test_recovery_checks_admission_and_reports_only_current_success(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        reload = source.split("private fun reloadCore(): Boolean {", 1)[1].split("fun queryAllOutboundTrafficStats", 1)[0]
+        self.assertIn("nativeOperations.mayContinue(operation)", reload)
+        self.assertIn("if (isRunning()) coreController.stopLoop()", reload)
+        self.assertLess(reload.index("if (!stillCurrent() || !isRunning()) return false"),
+                        reload.index("MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS"))
+        self.assertIn("if (recoveringStoppedCore)", reload)
+
 if __name__ == "__main__":
     unittest.main()
