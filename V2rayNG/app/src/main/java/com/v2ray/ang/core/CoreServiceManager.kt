@@ -320,6 +320,12 @@ object CoreServiceManager {
                 if (monitorIsCurrent()) control.setUnderlyingNetworks(networks)
             },
             onHandover = { if (monitorIsCurrent()) reloadCore() },
+            shouldRetryHandover = {
+                monitorIsCurrent() && service is CoreVpnService && !isRunning() &&
+                    currentVpnInterface?.let { descriptor ->
+                        runCatching { descriptor.fileDescriptor.valid() }.getOrDefault(false)
+                    } == true && runningProfileGuid != null
+            },
             onTopologyChanged = { available ->
                 if (monitorIsCurrent()) {
                     probeEpoch.invalidate()
