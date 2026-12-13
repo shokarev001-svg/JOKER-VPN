@@ -13,3 +13,11 @@ The home shortcut and disclosure reuse the existing settings screen. This is not
 
 ## Owner's example selection for device testing
 Gosuslugi, SberBank Online, Avito, T-Bank and VTB. Examples only; do not identify packages by display name or auto-enable exclusions. Verify installed app identity and obtain explicit selection in the device UI. Check that removing an exclusion returns that app to default routing after reconnect. The selection in the chat preview is not a device configuration or a passed test.
+
+## In-place update acceptance (2.3.14 to 2.3.15; not run)
+- Candidate source branch: shield/session-update-2.3.15; expected signed build run 49051603775. Do not equate compile success with a signed, published or compatible APK.
+- Before installation, verify the existing device package is com.joker.vpn.shieldtest.stable, its signing identity matches the verified candidate, and the candidate version code is higher than the installed version. Never replace the production package with a test package or request uninstall/data clearing on mismatch.
+- Verify the signed candidate identity and digest from CI. Record only non-sensitive build metadata. Check that the installer presents Update, not a new installation. User approval is required.
+- Before and after updating, compare whether a test profile is present, selected profile remains selected, app-routing mode and selected exceptions persist, and connection can be established. Use synthetic profiles for automated tests; never collect keys, tokens, credentials or banking data. Production activation and subscription preservation require separate tests on the production package.
+- Exercise manual disconnect with Android lockdown disabled only after explicit user consent, then test direct app access and nonexcluded traffic separately. Restore the user's preferred Android settings afterwards. An unexpected process death with lockdown disabled may expose traffic; do not mark session-only protection verified from a normal disconnect test.
+- Do not require downgrade/uninstall to recover. Stop rollout on incompatibility or failed retention; prepare a forward fix. Keep current production release untouched.
