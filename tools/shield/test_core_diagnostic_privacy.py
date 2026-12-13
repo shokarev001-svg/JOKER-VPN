@@ -275,5 +275,21 @@ class RetainedVpnRecoveryTests(unittest.TestCase):
                         reload.index("MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS"))
         self.assertIn("if (recoveringStoppedCore)", reload)
 
+class BoundedHandoverRetryTests(unittest.TestCase):
+    def test_retry_limit_and_generation_checks(self):
+        monitor = (SOURCE.parent.parent / "service" / "NetworkMonitor.kt").read_text(encoding="utf-8")
+        retry = monitor.split("for (waitMs in listOf(2000L, 5000L))", 1)[1]
+        guard = "!registered || !upstream.isCurrent(network, ticket) || !shouldRetryHandover()"
+        self.assertEqual(retry.count(guard), 2)
+        self.assertLess(retry.index(guard), retry.index("kotlinx.coroutines.delay(waitMs)"))
+        self.assertLess(retry.rindex(guard), retry.index("onHandover()"))
+
+    def test_retry_requires_current_vpn_session_and_stopped_core(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        callback = source.split("shouldRetryHandover = {", 1)[1].split("onTopologyChanged", 1)[0]
+        for token in ("monitorIsCurrent()", "service is CoreVpnService", "!isRunning()",
+                      "descriptor.fileDescriptor.valid()", "runningProfileGuid != null"):
+            self.assertIn(token, callback)
+
 if __name__ == "__main__":
     unittest.main()
