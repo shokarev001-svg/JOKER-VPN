@@ -122,6 +122,27 @@ fun JokerEntryScreen(
             }
         )
     }
+    var showExceptionsInfo by rememberSaveable { mutableStateOf(false) }
+    if (showExceptionsInfo) {
+        AlertDialog(
+            onDismissRequest = { showExceptionsInfo = false },
+            title = { Text(stringResource(R.string.shield_app_exceptions)) },
+            text = { Text(stringResource(R.string.shield_app_exceptions_note)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExceptionsInfo = false
+                    onNavigate(MainDestination.PerAppProxy)
+                }, enabled = !running) {
+                    Text(stringResource(android.R.string.ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExceptionsInfo = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
+    }
     var showSupport by remember { mutableStateOf(false) }
     if (showSupport) {
         JokerSupportDialog(state, onDismiss = { showSupport = false })
@@ -230,6 +251,11 @@ fun JokerEntryScreen(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = JokerGold)) {
                 Text(stringResource(R.string.shield_session_info_title))
+            }
+            OutlinedButton(onClick = { showExceptionsInfo = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = JokerGold)) {
+                Text(stringResource(R.string.shield_app_exceptions))
             }
             OutlinedButton(onClick = { showSupport = true },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
