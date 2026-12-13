@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shield_session_info_title">Connection protection</string>
+    <string name="shield_session_info_body">Android’s Block connections without VPN setting blocks internet even after you manually disconnect. Always-on VPN may restart the service. Manage both in Android VPN settings. Session-only protection is in development: it is not yet a guaranteed kill switch, especially if Android terminates the VPN process.</string>
+    <string name="shield_session_info_settings">Android VPN settings</string>
+    <string name="shield_session_info_unavailable">Open VPN settings manually in Android Settings.</string>
+</resources>
