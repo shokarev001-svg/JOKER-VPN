@@ -350,7 +350,8 @@ object CoreServiceManager {
             nativeOperations.finish(operation)
             return false
         }
-        fun stillCurrent() = lifecycleEpoch.isCurrent(epoch) && getService() === service && runningProfileGuid == guid
+        fun stillCurrent() = nativeOperations.mayContinue(operation) &&
+            lifecycleEpoch.isCurrent(epoch) && getService() === service && runningProfileGuid == guid
 
         return try {
             if (!stillCurrent() || !isRunning()) return false
@@ -363,6 +364,10 @@ object CoreServiceManager {
             observeShield(service, ShieldLifecycleObserver.Event.RELOAD_STARTED)
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
 
+            // A stop reservation can precede lifecycle invalidation. Recheck
+            // both before stopping the core and before relaunching it. An
+            // already executing native call remains non-interruptible.
+            if (!stillCurrent()) return false
             coreController.stopLoop()
             if (!stillCurrent()) return false
             launchCore(service, tunFd, guid, isReload = true)
