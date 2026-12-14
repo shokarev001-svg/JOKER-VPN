@@ -7,6 +7,7 @@ on:
       - shield/android-bound-service-stop-lab
       - shield/session-kill-switch-policy
       - shield/session-update-2.3.16
+      - shield/beta-five-candidate-2.3.17
     paths:
       - 'V2rayNG/**'
       - '.github/workflows/joker-shield-android-build.yml'
@@ -15,12 +16,12 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push') || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-bound-service-stop-lab' || github.ref == 'refs/heads/shield/session-kill-switch-policy'))
+    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push') || (github.ref == 'refs/heads/shield/beta-five-candidate-2.3.17' && github.event_name == 'push') || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-bound-service-stop-lab' || github.ref == 'refs/heads/shield/session-kill-switch-policy'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
     - name: Require dedicated test signing secrets
-      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push')
+      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push') || (github.ref == 'refs/heads/shield/beta-five-candidate-2.3.17' && github.event_name == 'push')
       shell: bash
       env:
         SHIELD_KEYSTORE: ${{ secrets.JOKER_SHIELD_TEST_KEYSTORE_B64 }}
@@ -108,6 +109,7 @@ jobs:
         JOKER_ACTIVATION_URL: ""
         JOKER_SUPPORT_ENABLED: "false"
         SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-bound-service-stop-lab' }}
+        SHIELD_BETA_FIVE: ${{ github.ref == 'refs/heads/shield/beta-five-candidate-2.3.17' }}
         SHIELD_SESSION_CHECK: ${{ github.ref == 'refs/heads/shield/session-kill-switch-policy' }}
       run: |
         set -eu
@@ -122,6 +124,11 @@ jobs:
         if os.environ["SHIELD_SESSION_CHECK"] == "true":
             suffix = ".shieldtest.sessioncheck"
         s = s.replace(marker, marker + '\n        debug { applicationIdSuffix = "' + suffix + '"; versionNameSuffix = "-shield-test" }', 1)
+        if os.environ['SHIELD_BETA_FIVE'] == 'true':
+            assert s.count('versionCode = 756') == 1
+            assert s.count('versionName = "2.3.16"') == 1
+            s = s.replace('versionCode = 756', 'versionCode = 757', 1)
+            s = s.replace('versionName = "2.3.16"', 'versionName = "2.3.17"', 1)
         p.write_text(s)
         labels = Path("app/src/main/res/values/strings.xml")
         old = '<string name="app_name" translatable="false">JOKER VPN</string>'
@@ -137,8 +144,10 @@ jobs:
         trap 'rm -f "$log"' EXIT
         abi=arm64-v8a
         if [ "$SHIELD_EMULATOR" = true ]; then abi=x86_64; fi
+        routing=false
+        if [ "$SHIELD_BETA_FIVE" = true ]; then routing=true; fi
         for attempt in 1 2; do
-          if ./gradlew --no-daemon :app:assemblePlaystoreDebug -PABI_FILTERS="$abi" >"$log" 2>&1; then
+          if ./gradlew --no-daemon :app:assemblePlaystoreDebug -PABI_FILTERS="$abi" -PjokerFiveUserRouting="$routing" >"$log" 2>&1; then
             cat "$log"
             exit 0
           else
@@ -154,7 +163,7 @@ jobs:
         done
         exit 1
     - name: Sign isolated APK with permanent test key
-      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push')
+      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push') || (github.ref == 'refs/heads/shield/beta-five-candidate-2.3.17' && github.event_name == 'push')
       shell: bash
       env:
         SHIELD_KEYSTORE: ${{ secrets.JOKER_SHIELD_TEST_KEYSTORE_B64 }}
@@ -175,7 +184,7 @@ jobs:
           --ks-pass env:SHIELD_PASSWORD --key-pass env:SHIELD_PASSWORD \
           --out shield-test-output/JOKER-SHIELD-TEST-arm64.apk "${apks[0]}"
     - name: Check APK package and digest
-      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push')
+      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push') || (github.ref == 'refs/heads/shield/beta-five-candidate-2.3.17' && github.event_name == 'push')
       shell: bash
       run: |
         set -eu
@@ -200,7 +209,7 @@ jobs:
         cat shield-test-output/signing-certificate.txt
         (cd shield-test-output && sha256sum JOKER-SHIELD-TEST-arm64.apk > SHA256SUMS)
     - name: Record verified test APK build identity
-      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push')
+      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push') || (github.ref == 'refs/heads/shield/beta-five-candidate-2.3.17' && github.event_name == 'push')
       shell: bash
       run: |
         set -eu
@@ -227,6 +236,9 @@ jobs:
         if os.environ["GITHUB_REF"] == "refs/heads/shield/session-update-2.3.16":
             if version_code != 4000756 or version_name != "2.3.16-shield-test":
                 raise SystemExit("Unexpected integrated test candidate version")
+        beta_five = os.environ["GITHUB_REF"] == "refs/heads/shield/beta-five-candidate-2.3.17"
+        if beta_five and (version_code != 4000757 or version_name != "2.3.17-shield-test"):
+            raise SystemExit("Unexpected five-person beta candidate version")
         source = os.environ["GITHUB_SHA"]
         if not re.fullmatch(r"[0-9a-f]{40}", source):
             raise SystemExit("Invalid source SHA")
@@ -243,13 +255,14 @@ jobs:
             "apk_sha256": digest,
             "apk_bytes": apk.stat().st_size,
             "scope": "isolated_test_build",
+            "five_user_routing_enabled": beta_five,
             "physical_device_verified": False,
             "release_approved": False,
         }
         (root / "build-identity.json").write_text(json.dumps(report, indent=2) + "\n")
         PY
     - name: Store isolated test artifact
-      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push')
+      if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push') || (github.ref == 'refs/heads/shield/beta-five-candidate-2.3.17' && github.event_name == 'push')
       uses: actions/upload-artifact@v7
       with:
         name: joker-shield-test-arm64
