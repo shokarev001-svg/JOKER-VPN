@@ -6,6 +6,8 @@ on:
     paths:
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt'
       - 'tools/shield/BetaDirectAppDefaultsCheck.kt'
+      - 'tools/shield/BetaDirectAppInitializerCheck.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppInitializer.kt'
       - '.github/workflows/joker-beta-five-routing.yml'
 permissions:
   contents: read
@@ -24,3 +26,11 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt tools/shield/BetaDirectAppDefaultsCheck.kt -include-runtime -d "$out/routing.jar"
           java -jar "$out/routing.jar"
+      - name: Verify ordered writes and partial failures (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d)"
+          src=V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield
+          kotlinc "$src/BetaDirectAppDefaults.kt" "$src/BetaDirectAppInitializer.kt" tools/shield/BetaDirectAppInitializerCheck.kt -include-runtime -d "$out/initializer.jar"
+          java -jar "$out/initializer.jar"
