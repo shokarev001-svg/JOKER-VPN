@@ -12,9 +12,6 @@ import com.tencent.mmkv.MMKV
 import com.tencent.mmkv.MMKVHandler
 import com.tencent.mmkv.MMKVLogLevel
 import com.tencent.mmkv.MMKVRecoverStrategic
-import com.v2ray.ang.AppConfig.PREF_BYPASS_APPS
-import com.v2ray.ang.AppConfig.PREF_PER_APP_PROXY
-import com.v2ray.ang.AppConfig.PREF_PER_APP_PROXY_SET
 import com.v2ray.ang.joker.shield.BetaRoutingDefaults
 import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
 import com.v2ray.ang.AppConfig.PREF_IS_BOOTED
@@ -39,6 +36,8 @@ import kotlinx.coroutines.flow.drop
 internal class ProfileStorageException(message: String) : IllegalStateException(message)
 
 object MmkvManager {
+
+    private val betaRouting by lazy { BetaRoutingPreferences(settingsStorage) }
 
     /** Called on IO; one persisted credential makes lost-response redemption retries safe. */
     fun getOrCreateMembershipToken(): String = synchronized(settingsStorage) {
@@ -204,25 +203,12 @@ object MmkvManager {
             logLevel,
             recoveryHandler
         )
-        if (BuildConfig.JOKER_FIVE_USER_ROUTING) initializeBetaRouting(context)
-    }
-
-    private const val BETA_ROUTING_DEFAULTS = "joker_five_user_routing_defaults_v1"
-
-    private fun initializeBetaRouting(context: Context) = synchronized(settingsStorage) {
-        settingsStorage.lock()
-        try {
-            // An existing settings store belongs to the user, including an explicit empty list.
-            if (settingsStorage.count() == 0L) {
+        if (BuildConfig.JOKER_FIVE_USER_ROUTING) {
+            betaRouting.initialize {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
-                if (BetaRoutingDefaults.isNewInstall(info.firstInstallTime, info.lastUpdateTime)) {
-                    settingsStorage.encode(BETA_ROUTING_DEFAULTS, true)
-                }
+                BetaRoutingDefaults.isNewInstall(info.firstInstallTime, info.lastUpdateTime)
             }
-        } finally {
-            settingsStorage.unlock()
         }
-        Unit
     }
 
     private fun recoverFromStorageError(mmapID: String, error: String): MMKVRecoverStrategic {
@@ -1022,9 +1008,7 @@ object MmkvManager {
      * @return The settings value.
      */
     fun decodeSettingsBool(key: String, defaultValue: Boolean): Boolean {
-        val routingSwitch = key == PREF_PER_APP_PROXY || key == PREF_BYPASS_APPS
-        val preset = routingSwitch && settingsStorage.decodeBool(BETA_ROUTING_DEFAULTS, false)
-        return settingsStorage.decodeBool(key, defaultValue || preset)
+        return betaRouting.readBool(key, defaultValue)
     }
 
     /**
@@ -1034,10 +1018,7 @@ object MmkvManager {
      * @return The settings value.
      */
     fun decodeSettingsStringSet(key: String): MutableSet<String>? {
-        val stored = settingsStorage.decodeStringSet(key)
-        if (stored != null || key != PREF_PER_APP_PROXY_SET) return stored
-        return if (settingsStorage.decodeBool(BETA_ROUTING_DEFAULTS, false))
-            BetaRoutingDefaults.packages.toMutableSet() else null
+        return betaRouting.readSet(key)
     }
 
 
