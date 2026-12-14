@@ -16,16 +16,21 @@ class BetaRoutingPreferencesTest {
         withStore { store ->
             val initial = BetaRoutingPreferences(store)
             initial.initialize { true }
-            assertTrue(initial.readBool(PREF_PER_APP_PROXY, false))
-            assertTrue(initial.readBool(PREF_BYPASS_APPS, false))
+            initial.applyBeforeTunnel(lockdownDisabled = false)
+            assertFalse(store.decodeBool(PREF_PER_APP_PROXY, false))
+            assertNull(store.decodeStringSet(PREF_PER_APP_PROXY_SET))
+            initial.applyBeforeTunnel(lockdownDisabled = true)
+            assertTrue(store.decodeBool(PREF_PER_APP_PROXY, false))
+            assertTrue(store.decodeBool(PREF_BYPASS_APPS, false))
             assertEquals(setOf("ru.rostel", "ru.sberbankmobile", "com.avito.android"),
-                initial.readSet(PREF_PER_APP_PROXY_SET))
+                store.decodeStringSet(PREF_PER_APP_PROXY_SET))
             assertTrue(store.encode(PREF_PER_APP_PROXY, false))
             assertTrue(store.encode(PREF_PER_APP_PROXY_SET, emptySet<String>()))
             val restarted = BetaRoutingPreferences(store)
             restarted.initialize { false }
-            assertFalse(restarted.readBool(PREF_PER_APP_PROXY, true))
-            assertEquals(emptySet<String>(), restarted.readSet(PREF_PER_APP_PROXY_SET))
+            restarted.applyBeforeTunnel(lockdownDisabled = true)
+            assertFalse(store.decodeBool(PREF_PER_APP_PROXY, true))
+            assertEquals(emptySet<String>(), store.decodeStringSet(PREF_PER_APP_PROXY_SET))
         }
     }
 
@@ -33,12 +38,14 @@ class BetaRoutingPreferencesTest {
         withStore { store ->
             val routing = BetaRoutingPreferences(store)
             routing.initialize { false }
-            assertFalse(routing.readBool(PREF_PER_APP_PROXY, false))
-            assertNull(routing.readSet(PREF_PER_APP_PROXY_SET))
+            routing.applyBeforeTunnel(lockdownDisabled = true)
+            assertFalse(store.decodeBool(PREF_PER_APP_PROXY, false))
+            assertNull(store.decodeStringSet(PREF_PER_APP_PROXY_SET))
             assertTrue(store.encode(PREF_PER_APP_PROXY_SET, setOf("test.user.choice")))
             routing.initialize { true }
-            assertEquals(setOf("test.user.choice"), routing.readSet(PREF_PER_APP_PROXY_SET))
-            assertFalse(routing.readBool(PREF_BYPASS_APPS, false))
+            routing.applyBeforeTunnel(lockdownDisabled = true)
+            assertEquals(setOf("test.user.choice"), store.decodeStringSet(PREF_PER_APP_PROXY_SET))
+            assertFalse(store.decodeBool(PREF_BYPASS_APPS, false))
         }
     }
 

@@ -211,6 +211,10 @@ object MmkvManager {
         }
     }
 
+    internal fun applyBetaRoutingBeforeTunnel(lockdownDisabled: Boolean) {
+        betaRouting.applyBeforeTunnel(lockdownDisabled)
+    }
+
     private fun recoverFromStorageError(mmapID: String, error: String): MMKVRecoverStrategic {
         Log.e(TAG, "MMKV $error failed for $mmapID; attempting data recovery")
         return MMKVRecoverStrategic.OnErrorRecover
@@ -1008,7 +1012,7 @@ object MmkvManager {
      * @return The settings value.
      */
     fun decodeSettingsBool(key: String, defaultValue: Boolean): Boolean {
-        return betaRouting.readBool(key, defaultValue)
+        return settingsStorage.decodeBool(key, defaultValue)
     }
 
     /**
@@ -1018,7 +1022,7 @@ object MmkvManager {
      * @return The settings value.
      */
     fun decodeSettingsStringSet(key: String): MutableSet<String>? {
-        return betaRouting.readSet(key)
+        return settingsStorage.decodeStringSet(key)
     }
 
 

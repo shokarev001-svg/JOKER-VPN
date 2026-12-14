@@ -109,8 +109,6 @@ internal object AppRoutingPlan {
 }
 
 internal object BetaRoutingDefaults {
-    val packages = setOf("ru.rostel", "ru.sberbankmobile", "com.avito.android")
-
     fun isNewInstall(firstInstallTime: Long, lastUpdateTime: Long): Boolean =
         firstInstallTime > 0 && firstInstallTime == lastUpdateTime
 }
