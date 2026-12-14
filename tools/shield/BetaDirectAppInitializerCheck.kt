@@ -35,24 +35,25 @@ private class FakeStore(
 
 fun main() {
     val fresh = BetaDirectAppDefaults.Snapshot(true, false, false, false, false, false)
+    val writeOrder = listOf("bypass", "selection", "enabled")
     val ok = FakeStore(fresh)
     check(BetaDirectAppInitializer.initialize(ok) == BetaDirectAppInitializer.Result.APPLIED)
-    check(ok.writes == listOf("selection", "bypass", "enabled"))
+    check(ok.writes == writeOrder)
     check(ok.selected == BetaDirectAppDefaults.packages && ok.bypass == true && ok.enabled == true)
     check(BetaDirectAppInitializer.initialize(ok) == BetaDirectAppInitializer.Result.PRESERVED)
     check(ok.writes.size == 3)
-    for (failure in listOf("selection", "bypass", "enabled")) {
+    for ((index, failure) in writeOrder.withIndex()) {
         val store = FakeStore(fresh, failure)
         check(BetaDirectAppInitializer.initialize(store) == BetaDirectAppInitializer.Result.WRITE_FAILED)
         check(store.enabled != true)
-        val expected = listOf("selection", "bypass", "enabled").take(listOf("selection", "bypass", "enabled").indexOf(failure) + 1)
+        val expected = writeOrder.take(index + 1)
         check(store.writes == expected)
         // A later manual enable must not reinterpret a partial preset as an include list.
         val self = "test.vpn"
         val plan = AppRoutingPlan.create(true, store.bypass == true, store.selected, self)
         check(plan.mode == AppRoutingPlan.Mode.EXCLUDE) { "Partial preset became an include list after failure at $failure" }
         check(plan.packages == store.selected.orEmpty() + self)
-        if (failure != "selection") {
+        if (index > 0) {
             check(BetaDirectAppInitializer.initialize(store) == BetaDirectAppInitializer.Result.PRESERVED)
             check(store.writes == expected)
         }

@@ -17,11 +17,12 @@ object BetaDirectAppInitializer {
     fun initialize(store: Store): Result {
         val proposal = BetaDirectAppDefaults.propose(store.snapshot())
             ?: return Result.PRESERVED
-        // Enable last, so a failed preparation cannot activate a partial list.
+        // Persist exclusion mode before its packages: a later manual enable must
+        // never interpret a partially stored preset as an include list.
         // Partial preparation is deliberately not retried automatically: its
         // stored keys make the next snapshot ineligible for defaults.
-        return if (!store.writeSelection(proposal.selected) ||
-            !store.writeBypass(proposal.bypass) ||
+        return if (!store.writeBypass(proposal.bypass) ||
+            !store.writeSelection(proposal.selected) ||
             !store.writeEnabled(proposal.enabled)) Result.WRITE_FAILED
         else Result.APPLIED
     }
