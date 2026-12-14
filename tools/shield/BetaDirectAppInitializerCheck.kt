@@ -47,6 +47,11 @@ fun main() {
         check(store.enabled != true)
         val expected = listOf("selection", "bypass", "enabled").take(listOf("selection", "bypass", "enabled").indexOf(failure) + 1)
         check(store.writes == expected)
+        // A later manual enable must not reinterpret a partial preset as an include list.
+        val self = "test.vpn"
+        val plan = AppRoutingPlan.create(true, store.bypass == true, store.selected, self)
+        check(plan.mode == AppRoutingPlan.Mode.EXCLUDE) { "Partial preset became an include list after failure at $failure" }
+        check(plan.packages == store.selected.orEmpty() + self)
         if (failure != "selection") {
             check(BetaDirectAppInitializer.initialize(store) == BetaDirectAppInitializer.Result.PRESERVED)
             check(store.writes == expected)
