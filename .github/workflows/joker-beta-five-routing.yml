@@ -1,0 +1,26 @@
+name: Beta five routing policy
+on:
+  push:
+    branches:
+      - shield/beta-five-routing-acceptance
+    paths:
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt'
+      - 'tools/shield/BetaDirectAppDefaultsCheck.kt'
+      - '.github/workflows/joker-beta-five-routing.yml'
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify all routing policy states (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt tools/shield/BetaDirectAppDefaultsCheck.kt -include-runtime -d "$out/routing.jar"
+          java -jar "$out/routing.jar"
