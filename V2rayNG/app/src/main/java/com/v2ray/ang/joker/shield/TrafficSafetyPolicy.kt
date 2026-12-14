@@ -107,3 +107,8 @@ internal object AppRoutingPlan {
                else Plan(Mode.INCLUDE, included)
     }
 }
+
+internal object BetaRoutingDefaults {
+    fun isNewInstall(firstInstallTime: Long, lastUpdateTime: Long): Boolean =
+        firstInstallTime > 0 && firstInstallTime == lastUpdateTime
+}

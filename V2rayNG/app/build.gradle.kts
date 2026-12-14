@@ -16,6 +16,10 @@ android {
         versionCode = 756
         versionName = "2.3.16"
 
+        val fiveUserRouting = providers.gradleProperty("jokerFiveUserRouting").orElse("false").get()
+        require(fiveUserRouting in listOf("true", "false"))
+        buildConfigField("boolean", "JOKER_FIVE_USER_ROUTING", fiveUserRouting)
+
         val activationUrl = providers.environmentVariable("JOKER_ACTIVATION_URL").orElse("").get()
         require(activationUrl.isEmpty() || activationUrl.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?")))
         buildConfigField("String", "JOKER_ACTIVATION_URL", "\"$activationUrl\"")

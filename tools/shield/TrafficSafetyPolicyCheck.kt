@@ -90,6 +90,12 @@ private fun checkSessionProtectionModes() {
 
 private fun checkAppRoutingPlans() {
     val self = "test.vpn"
+    check(BetaRoutingDefaults.isNewInstall(10, 10))
+    check(!BetaRoutingDefaults.isNewInstall(0, 0))
+    check(!BetaRoutingDefaults.isNewInstall(10, 20))
+    val defaults = AppRoutingPlan.create(true, true, BetaDirectAppDefaults.packages, self)
+    check(defaults == AppRoutingPlan.Plan(AppRoutingPlan.Mode.EXCLUDE,
+        setOf(self, "ru.rostel", "ru.sberbankmobile", "com.avito.android")))
     val selected = mutableSetOf("test.bank", "test.public")
     val original = selected.toSet()
     val exclude = AppRoutingPlan.Mode.EXCLUDE

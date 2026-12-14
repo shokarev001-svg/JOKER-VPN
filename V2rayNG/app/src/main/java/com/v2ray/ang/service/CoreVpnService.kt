@@ -301,6 +301,9 @@ class CoreVpnService : VpnService(), ServiceControl {
      * @param builder The VPN Builder to configure.
      */
     private fun configurePerAppProxy(builder: Builder) {
+        if (BuildConfig.JOKER_FIVE_USER_ROUTING) {
+            MmkvManager.applyBetaRoutingBeforeTunnel(shieldLockdownState() == ShieldLifecycleObserver.Lockdown.DISABLED)
+        }
         val plan = AppRoutingPlan.create(
             enabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY),
             bypass = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS),

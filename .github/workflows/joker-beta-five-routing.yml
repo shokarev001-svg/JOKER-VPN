@@ -5,9 +5,18 @@ on:
       - shield/beta-five-routing-acceptance
     paths:
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/TrafficSafetyPolicy.kt'
       - 'tools/shield/BetaDirectAppDefaultsCheck.kt'
       - 'tools/shield/BetaDirectAppInitializerCheck.kt'
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppInitializer.kt'
+      - '.github/workflows/joker-beta-five-routing.yml'
+  pull_request:
+    paths:
+      - '**/TrafficSafetyPolicy.kt'
+      - '**/BetaDirectApp*.kt'
+      - '**/BetaRoutingPreferences*.kt'
+      - '**/CoreVpnService.kt'
+      - '**/MmkvManager.kt'
       - '.github/workflows/joker-beta-five-routing.yml'
 permissions:
   contents: read
@@ -32,5 +41,5 @@ jobs:
           set -euo pipefail
           out="$(mktemp -d)"
           src=V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield
-          kotlinc "$src/BetaDirectAppDefaults.kt" "$src/BetaDirectAppInitializer.kt" tools/shield/BetaDirectAppInitializerCheck.kt -include-runtime -d "$out/initializer.jar"
+          kotlinc "$src/BetaDirectAppDefaults.kt" "$src/BetaDirectAppInitializer.kt" "$src/TrafficSafetyPolicy.kt" tools/shield/BetaDirectAppInitializerCheck.kt -include-runtime -d "$out/initializer.jar"
           java -jar "$out/initializer.jar"

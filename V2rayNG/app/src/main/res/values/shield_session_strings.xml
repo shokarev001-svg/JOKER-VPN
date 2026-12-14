@@ -7,7 +7,7 @@
     <string name="shield_session_stop">End VPN session</string>
     <string name="shield_session_stop_note">End the current session and cancel its recovery. Android always-on VPN may restart it; system lockdown remains in force.</string>
     <string name="shield_app_exceptions">App exceptions</string>
-    <string name="shield_app_exceptions_note">To send selected apps directly, enable per-app routing and bypass mode, then select the apps. They will use your normal IP address. Android lockdown may block excluded apps. Disconnect before changing routes, then reconnect to apply the selection. No apps are excluded automatically.</string>
+    <string name="shield_app_exceptions_note">To send selected apps directly, enable per-app routing and bypass mode, then select the apps. They will use your normal IP address. Android lockdown may block excluded apps. Disconnect before changing routes, then reconnect to apply the selection. Review or edit the selected apps here. In the five-user beta, the first VPN connection can preselect Gosuslugi, SberBank and Avito when Android confirms lockdown is off.</string>
     <string name="shield_apps_disabled">App routing is off. Selections are saved but not applied.</string>
     <string name="shield_apps_direct">Selected apps use direct internet after reconnecting. Android lockdown may block them.</string>
     <string name="shield_apps_only_vpn">Selected apps use VPN after reconnecting; other apps may connect directly. To exclude selected apps instead, enable bypass mode.</string>

@@ -85,7 +85,7 @@ jobs:
         run: |
           set -eu
           out="$(mktemp -d)"
-          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/TrafficSafetyPolicy.kt tools/shield/TrafficSafetyPolicyCheck.kt -include-runtime -d "$out/privacy.jar"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/TrafficSafetyPolicy.kt V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt tools/shield/TrafficSafetyPolicyCheck.kt -include-runtime -d "$out/privacy.jar"
           java -jar "$out/privacy.jar"
       - name: Test API admission guard
         run: |
