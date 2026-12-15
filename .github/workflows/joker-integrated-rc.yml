@@ -2,7 +2,7 @@ name: JOKER integrated beta — unsigned preflight
 
 on:
   push:
-    branches: [beta/integrated-release-candidate, release/subscriber-upgrade-2.3.18, feature/subscriber-self-recovery, release/recovery-signing-preparation, release/beta-routing-signing-preparation]
+    branches: [beta/integrated-release-candidate, release/subscriber-upgrade-2.3.18, feature/subscriber-self-recovery, release/recovery-signing-preparation, release/beta-routing-signing-preparation, release/upgrade-version-gate]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/beta/integrated-release-candidate' || github.ref == 'refs/heads/release/subscriber-upgrade-2.3.18' || github.ref == 'refs/heads/feature/subscriber-self-recovery' || github.ref == 'refs/heads/release/recovery-signing-preparation' || github.ref == 'refs/heads/release/beta-routing-signing-preparation'
+    if: github.ref == 'refs/heads/beta/integrated-release-candidate' || github.ref == 'refs/heads/release/subscriber-upgrade-2.3.18' || github.ref == 'refs/heads/feature/subscriber-self-recovery' || github.ref == 'refs/heads/release/recovery-signing-preparation' || github.ref == 'refs/heads/release/beta-routing-signing-preparation' || github.ref == 'refs/heads/release/upgrade-version-gate'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -67,7 +67,7 @@ jobs:
           run_number = int(os.environ['GITHUB_RUN_NUMBER'])
           # Preflight workflow numbers are not permanent signing workflow numbers.
           # Use a synthetic newer code for this unsigned subscriber candidate only.
-          if os.environ['GITHUB_REF'] == 'refs/heads/release/subscriber-upgrade-2.3.18':
+          if os.environ['GITHUB_REF'] in ('refs/heads/release/subscriber-upgrade-2.3.18', 'refs/heads/release/upgrade-version-gate'):
               run_number = max(27, run_number)
           version = 100000 + run_number
           assert 100000 < version < 1000000000
@@ -85,7 +85,7 @@ jobs:
         env:
           JOKER_ACTIVATION_URL: https://195.133.20.123:8444
           ORG_GRADLE_PROJECT_jokerSelfRecovery: ${{ github.ref == 'refs/heads/feature/subscriber-self-recovery' || github.ref == 'refs/heads/release/recovery-signing-preparation' }}
-          ORG_GRADLE_PROJECT_jokerFiveUserRouting: ${{ github.ref == 'refs/heads/release/beta-routing-signing-preparation' }}
+          ORG_GRADLE_PROJECT_jokerFiveUserRouting: ${{ github.ref == 'refs/heads/release/beta-routing-signing-preparation' || github.ref == 'refs/heads/release/subscriber-upgrade-2.3.18' || github.ref == 'refs/heads/release/upgrade-version-gate' }}
         run: |
           python3 -m unittest discover -s ../activation -v
           chmod +x gradlew
@@ -112,7 +112,7 @@ jobs:
           from release_identity import PACKAGE, playstore_arm64_version, verify_badging
           temp = Path(os.environ["RUNNER_TEMP"])
           run_number = int(os.environ['GITHUB_RUN_NUMBER'])
-          if os.environ['GITHUB_REF'] == 'refs/heads/release/subscriber-upgrade-2.3.18':
+          if os.environ['GITHUB_REF'] in ('refs/heads/release/subscriber-upgrade-2.3.18', 'refs/heads/release/upgrade-version-gate'):
               run_number = max(27, run_number)
           verify_badging((temp / "rc-badging.txt").read_text(), playstore_arm64_version(run_number))
           root = ET.parse(temp / "rc-manifest.xml").getroot()
@@ -127,7 +127,7 @@ jobs:
           assert release
           expected_recovery = "true" if os.environ["GITHUB_REF"] in ("refs/heads/feature/subscriber-self-recovery", "refs/heads/release/recovery-signing-preparation") else "false"
           assert all(f"JOKER_SELF_RECOVERY = {expected_recovery};" in p.read_text() for p in release), "Unexpected recovery selection"
-          expected_routing = "true" if os.environ["GITHUB_REF"] == "refs/heads/release/beta-routing-signing-preparation" else "false"
+          expected_routing = "true" if os.environ["GITHUB_REF"] in ("refs/heads/release/beta-routing-signing-preparation", "refs/heads/release/subscriber-upgrade-2.3.18", "refs/heads/release/upgrade-version-gate") else "false"
           assert all(f"JOKER_FIVE_USER_ROUTING = {expected_routing};" in p.read_text() for p in release), "Unexpected routing selection"
           print("Recovery and routing feature selections verified:", expected_recovery, expected_routing)
           assert all('JOKER_ACTIVATION_URL = "https://195.133.20.123:8444"' in p.read_text() for p in release)
