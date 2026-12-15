@@ -3,10 +3,13 @@ name: Build JOKER VPN (debug)
 on:
   workflow_dispatch:
   push:
-    branches: [master]
+    branches: [master, feature/joker-activation, beta/simple-onboarding, beta/local-support, beta/support-submit, beta/support-status, beta/support-diagnostics, beta/support-replies, beta/android-integrated, beta/rc-validation, beta/support-revocation-check, beta/isolated-install-test, beta/activation-phone-test]
     paths:
       - "V2rayNG/**"
       - ".github/workflows/joker-debug.yml"
+      - ".github/signing/**"
+      - ".github/workflows/joker-signed.yml"
+      - "activation/**"
 
 permissions:
   contents: read
@@ -20,6 +23,20 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare integrated release-candidate checks
+        if: github.ref == 'refs/heads/beta/rc-validation' || github.ref == 'refs/heads/beta/support-revocation-check' || github.ref == 'refs/heads/beta/isolated-install-test' || github.ref == 'refs/heads/beta/activation-phone-test'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+          command -v age
+          command -v age-keygen
+          python3 -m compileall -q activation
+          bash -n activation/install_profile_update.sh
+          python3 activation/tracked_secret_gate.py
+          python3 -m unittest discover -s .github/signing -v
+      - name: Test activation ledger
+        run: python3 -m unittest discover -s activation -v
       - uses: actions/setup-java@v6.1.0
         with:
           distribution: temurin
@@ -55,39 +72,73 @@ jobs:
           source = gradle.read_text()
           old_id = 'applicationId = "com.joker.vpn"'
           assert source.count(old_id) == 1, "Unexpected applicationId; refusing to patch"
-          gradle.write_text(source.replace(old_id, 'applicationId = "com.joker.vpn.preview"', 1))
+          gradle.write_text(source.replace(old_id, 'applicationId = "com.joker.vpn.activationtest"', 1))
           # CI preview has its own app data and cannot replace the working installed app.
           for source_dir in (app / "src/main/res").glob("values*"):
               strings = source_dir / "strings.xml"
               if strings.exists():
                   text = strings.read_text()
                   text = text.replace('name="app_name" translatable="false">JOKER VPN<',
-                                      'name="app_name" translatable="false">JOKER VPN Preview<')
+                                      'name="app_name" translatable="false">JOKER VPN Activation Test<')
                   strings.write_text(text)
           shortcuts = app / "src/main/res/xml/shortcuts.xml"
           text = shortcuts.read_text()
           assert 'android:targetPackage="com.v2ray.ang"' in text
           shortcuts.write_text(text.replace('android:targetPackage="com.v2ray.ang"',
-                                           'android:targetPackage="com.joker.vpn.preview"'))
+                                           'android:targetPackage="com.joker.vpn.activationtest"'))
           PY
       - name: Build JOKER debug APK
         working-directory: V2rayNG
+        env:
+          JOKER_ACTIVATION_URL: https://195.133.20.123:8444
         run: |
+          test -n "$JOKER_ACTIVATION_URL"
           chmod +x gradlew
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests 'com.v2ray.ang.ui.membership.MembershipControllerTest' --no-daemon
           ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin :app:assemblePlaystoreDebug --no-daemon
+      - name: Verify compiled activation configuration
+        working-directory: V2rayNG
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          files = list(Path("app/build/generated").rglob("BuildConfig.java"))
+          matches = [p for p in files if "playstore" in str(p).lower() and "debug" in str(p).lower()]
+          assert matches, "Playstore debug BuildConfig missing"
+          for p in matches:
+              text = p.read_text()
+              assert 'JOKER_ACTIVATION_URL = "https://195.133.20.123:8444"' in text, "Activation endpoint missing"
+          print("Activation endpoint verified in generated build configuration")
+          PY
       - name: Verify preview package and prepare phone APK
         run: |
           mkdir -p preview-apk
           APK=$(find V2rayNG/app/build/outputs/apk/playstore/debug -name '*arm64-v8a.apk' -print -quit)
           test -n "$APK"
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$APK" > preview-badging.txt
-          grep -q "package: name='com.joker.vpn.preview'" preview-badging.txt
-          grep -q "application-label:'JOKER VPN Preview'" preview-badging.txt
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$APK"
-          cp "$APK" preview-apk/JOKER-VPN-Preview-arm64-v8a.apk
+          grep -q "package: name='com.joker.vpn.activationtest'" preview-badging.txt
+          grep -q "application-label:'JOKER VPN Activation Test'" preview-badging.txt
+          # Verify the merged APK manifest, including providers contributed by libraries.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$APK" > beta-manifest.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("beta-manifest.xml").getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          package = "com.joker.vpn.activationtest"
+          assert root.attrib["package"] == package
+          assert not root.get(ns + "sharedUserId"), "Shared UID is not allowed"
+          authorities = []
+          for provider in root.findall(".//provider"):
+              for authority in provider.get(ns + "authorities", "").split(";"):
+                  assert authority.startswith(package + "."), "Non-isolated provider authority: " + authority
+                  authorities.append(authority)
+          assert authorities and len(authorities) == len(set(authorities)), "Missing or duplicate authorities"
+          print("Merged APK provider authorities isolated:", len(authorities))
+          PY
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK" > preview-apk/signing-certificate.txt
+          cp "$APK" preview-apk/JOKER-VPN-Activation-Test-arm64-v8a.apk
       - name: Publish installable preview APK
         uses: actions/upload-artifact@v7
         with:
-          name: JOKER-VPN-Preview-arm64-v8a
-          path: preview-apk/JOKER-VPN-Preview-arm64-v8a.apk
+          name: JOKER-VPN-Activation-Test-arm64-v8a
+          path: preview-apk/
           if-no-files-found: error

@@ -1,0 +1,5 @@
+# APK direct support submission (disabled by default)
+
+Build flag JOKER_SUPPORT_ENABLED=true enables the explicit HTTPS submission button only when JOKER_ACTIVATION_URL is also configured. The request uses the existing activation origin /v1/support with membership bearer authorization, normal TLS verification, no redirects and no automatic connection retry. The server must route only that path to the authenticated support service; routing and deployment are not implemented here. Default builds keep manual share. No support token is printed in diagnostics. The report preview contains two explanatory lines not sent to the server; only six fields are transmitted.
+
+After success a validated ticket ID is displayed in memory. No durable ticket storage, status polling, idempotency key, or automated replies yet. An ambiguous timeout may mean the server accepted the report; the UI blocks repeated clicks until the dialog is reopened. Do not enable this flag for distribution before TLS routing, authentication, rate limiting, retention, privacy review and Android end-to-end testing. No production change.

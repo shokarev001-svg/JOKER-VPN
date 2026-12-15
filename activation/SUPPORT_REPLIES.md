@@ -1,0 +1,3 @@
+# Beta administrator replies
+
+Local authenticated admin can choose one of four fixed reply codes for an open authenticated ticket. Latest reply replaces prior code; no arbitrary text, URLs, credentials or message history. Owner receives the localized reply when explicitly refreshing status. Existing status-only responses remain compatible. Closed tickets preserve latest reply. No push delivery. Direct support remains disabled by default; no VPS deployment.

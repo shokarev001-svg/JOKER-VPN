@@ -1,0 +1,14 @@
+[Unit]
+Description=JOKER SHIELD private subscription ledger backup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/joker-shield/shield_monitor.py backup
+StateDirectory=joker-shield
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=180
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict

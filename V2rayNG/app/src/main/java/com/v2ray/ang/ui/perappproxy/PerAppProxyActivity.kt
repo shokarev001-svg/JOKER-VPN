@@ -256,6 +256,17 @@ fun PerAppProxyScreen(
                     }
                 }
             }
+            Text(
+                text = stringResource(when {
+                    !perAppProxyEnabled -> R.string.shield_apps_disabled
+                    blacklist.isEmpty() -> R.string.shield_apps_empty
+                    bypassApps -> R.string.shield_apps_direct
+                    else -> R.string.shield_apps_only_vpn
+                }),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             AppDivider()
 
             LazyColumn(

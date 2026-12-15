@@ -21,6 +21,8 @@ import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.joker.shield.AppRoutingPlan
+import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
 import com.v2ray.ang.root.RootLanSharing
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
@@ -43,6 +45,7 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     override fun onRevoke() {
+        observeShield(ShieldLifecycleObserver.Event.REVOKED)
         LogUtil.w(AppConfig.TAG, "StartCore-VPN: Permission revoked")
         stopAllService()
     }
@@ -54,19 +57,26 @@ class CoreVpnService : VpnService(), ServiceControl {
 
     override fun onDestroy() {
         super.onDestroy()
+        observeShield(ShieldLifecycleObserver.Event.DESTROYED)
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service destroyed")
 
-        // Ensure VPN interface is properly closed when the service is destroyed without
-        // going through stopAllService() (e.g. when killed unexpectedly). isRunning is
-        // set to false at the start of stopAllService(), so this guard prevents a double-close.
+        // A service destruction without a preceding stop must also release
+        // native resources and invalidate pending recovery work. Normal stop
+        // already sets isRunning to false and owns interface cleanup.
         if (isRunning) {
             try {
-                if (::mInterface.isInitialized) {
-                    mInterface.close()
-                    LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed in onDestroy")
+                stopAllService(isForced = false)
+            } catch (_: Exception) {
+                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Destroy cleanup failed")
+            } finally {
+                try {
+                    if (::mInterface.isInitialized) {
+                        mInterface.close()
+                        LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed in onDestroy")
+                    }
+                } catch (_: Exception) {
+                    LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to close interface in onDestroy")
                 }
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to close interface in onDestroy", e)
             }
         }
 
@@ -76,8 +86,15 @@ class CoreVpnService : VpnService(), ServiceControl {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         NotificationManager.ensureForeground()
+        // An already established interface with a running core must not be
+        // replaced by a duplicate start (including an Always-on system start).
+        // This is a local lifecycle check, not tunnel verification.
+        if (isRunning && ::mInterface.isInitialized && CoreServiceManager.isRunning()) {
+            LogUtil.i(AppConfig.TAG, "StartCore-VPN: Active core start retained")
+            return START_STICKY
+        }
         // Always-on VPN restarts from OS deliver intent.action == SERVICE_INTERFACE or null intent.
-        // Reset any stuck start lock left by a killed process to allow setupVpnService() to run.
+        // Reset the start lock only after ruling out an already active core.
         val isSystemVpnStart = intent == null || intent.action == SERVICE_INTERFACE
         if (isSystemVpnStart) {
             unlockStart()
@@ -88,13 +105,13 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service command received, systemVpnStart=$isSystemVpnStart")
         if (!setupVpnService()) {
+            observeShield(ShieldLifecycleObserver.Event.START_FAILED)
             unlockStart()
             // Stop service if setup fails to avoid infinite restart loops (START_STICKY)
             stopSelf()
             return START_NOT_STICKY
         }
-        startService()
-        return START_STICKY
+        return if (startVpnCore()) START_STICKY else START_NOT_STICKY
     }
 
     override fun getService(): Service {
@@ -102,21 +119,32 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     override fun startService() {
+        startVpnCore()
+    }
+
+    private fun startVpnCore(): Boolean {
         if (!::mInterface.isInitialized) {
+            observeShield(ShieldLifecycleObserver.Event.START_FAILED)
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Interface not initialized")
-            return
+            stopAllService()
+            return false
         }
         if (!CoreServiceManager.startCoreLoop(mInterface)) {
+            observeShield(ShieldLifecycleObserver.Event.START_FAILED)
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to start core loop")
             stopAllService()
-            return
+            return false
         }
+
+        observeShield(ShieldLifecycleObserver.Event.CORE_STARTED)
 
         // Start LAN sharing if enabled in settings
         RootLanSharing.startClientSharing(this)
+        return true
     }
 
     override fun stopService() {
+        observeShield(ShieldLifecycleObserver.Event.STOPPED)
         stopAllService(true)
     }
 
@@ -141,6 +169,15 @@ class CoreVpnService : VpnService(), ServiceControl {
         val prepare = prepare(this)
         if (prepare != null) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Permission not granted")
+            return false
+        }
+
+        // System starts (including always-on) must not establish a fresh TUN
+        // before a selected profile can even be decoded. Native validation
+        // still occurs later; this preflight is not a tunnel verification.
+        val selected = MmkvManager.getSelectServer()
+        if (selected.isNullOrBlank() || MmkvManager.decodeServerConfig(selected) == null) {
+            LogUtil.w(AppConfig.TAG, "StartCore-VPN: Selected profile unavailable")
             return false
         }
 
@@ -264,37 +301,31 @@ class CoreVpnService : VpnService(), ServiceControl {
      * @param builder The VPN Builder to configure.
      */
     private fun configurePerAppProxy(builder: Builder) {
-        val selfPackageName = BuildConfig.APPLICATION_ID
-
-        // If per-app proxy is not enabled, disallow the VPN service's own package and return
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY) == false) {
-            builder.addDisallowedApplication(selfPackageName)
-            return
+        if (BuildConfig.JOKER_FIVE_USER_ROUTING) {
+            MmkvManager.applyBetaRoutingBeforeTunnel(shieldLockdownState() == ShieldLifecycleObserver.Lockdown.DISABLED)
         }
-
-        // If no apps are selected, disallow the VPN service's own package and return
-        val apps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
-        if (apps.isNullOrEmpty()) {
-            builder.addDisallowedApplication(selfPackageName)
-            return
-        }
-
-        val bypassApps = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS)
-        // Handle the VPN service's own package according to the mode
-        if (bypassApps) apps.add(selfPackageName) else apps.remove(selfPackageName)
-
-        apps.forEach {
+        val plan = AppRoutingPlan.create(
+            enabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY),
+            bypass = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS),
+            selected = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET),
+            self = BuildConfig.APPLICATION_ID
+        )
+        var applied = 0
+        plan.packages.forEach { packageName ->
             try {
-                if (bypassApps) {
-                    // In bypass mode, disallow the selected apps
-                    builder.addDisallowedApplication(it)
-                } else {
-                    // In proxy mode, only allow the selected apps
-                    builder.addAllowedApplication(it)
+                when (plan.mode) {
+                    AppRoutingPlan.Mode.EXCLUDE -> builder.addDisallowedApplication(packageName)
+                    AppRoutingPlan.Mode.INCLUDE -> builder.addAllowedApplication(packageName)
                 }
-            } catch (e: PackageManager.NameNotFoundException) {
-                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to configure app", e)
+                applied++
+            } catch (_: PackageManager.NameNotFoundException) {
+                LogUtil.w(AppConfig.TAG, "StartCore-VPN: Selected application unavailable")
             }
+        }
+        // An include list with no installed matches must not silently become
+        // unrestricted routing. No allow rule was installed in this case.
+        if (plan.mode == AppRoutingPlan.Mode.INCLUDE && applied == 0) {
+            builder.addDisallowedApplication(BuildConfig.APPLICATION_ID)
         }
     }
 
@@ -358,6 +389,20 @@ class CoreVpnService : VpnService(), ServiceControl {
                 LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to close interface", e)
             }
         }
+    }
+
+    // Read-only observation of OS flags; never enables lockdown or verifies routing.
+    internal fun shieldLockdownState(): ShieldLifecycleObserver.Lockdown =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ShieldLifecycleObserver.classifyLockdown(
+                runCatching { isAlwaysOn }.getOrNull(),
+                runCatching { isLockdownEnabled }.getOrNull()
+            )
+        } else ShieldLifecycleObserver.Lockdown.UNKNOWN
+
+    private fun observeShield(event: ShieldLifecycleObserver.Event) {
+        // This diagnostic is not tunnel verification and must not affect startup.
+        LogUtil.i(AppConfig.TAG, ShieldLifecycleObserver.recordDiagnostic(event, shieldLockdownState(), android.os.SystemClock.elapsedRealtime()))
     }
 
     fun tryLockStart(): Boolean {

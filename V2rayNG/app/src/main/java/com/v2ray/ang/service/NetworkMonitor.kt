@@ -27,14 +27,16 @@ class NetworkMonitor(
     private val connectivity: ConnectivityManager,
     private val onUnderlyingNetworksChanged: (Array<Network>?) -> Unit,
     private val onHandover: () -> Unit,
+    private val shouldRetryHandover: () -> Boolean = { false },
+    private val onTopologyChanged: (Boolean) -> Unit = {},
 ) {
     private companion object {
         const val HANDOVER_DEBOUNCE_MS = 1000L
     }
 
-    private var upstream: Network? = null
+    private val upstream = UpstreamTracker<Network>()
     private var handoverJob: Job? = null
-    private var registered = false
+    @Volatile private var registered = false
 
     /**
      * Unfortunately registerDefaultNetworkCallback is going to return our VPN interface:
@@ -55,20 +57,25 @@ class NetworkMonitor(
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            val previous = upstream
-            upstream = network
+            if (!registered) return
+            val changed = !upstream.isCurrent(network)
+            val reconnect = upstream.available(network)
+            if (changed) onTopologyChanged(true)
             onUnderlyingNetworksChanged(arrayOf(network))
-            if (previous != null && previous != network) {
-                scheduleHandover(network)
-            }
+            if (reconnect) scheduleHandover(network)
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            // it's a good idea to refresh capabilities
-            onUnderlyingNetworksChanged(arrayOf(network))
+            if (registered && upstream.isCurrent(network)) {
+                onUnderlyingNetworksChanged(arrayOf(network))
+            }
         }
 
         override fun onLost(network: Network) {
+            if (!registered || !upstream.lost(network)) return
+            onTopologyChanged(false)
+            handoverJob?.cancel()
+            handoverJob = null
             onUnderlyingNetworksChanged(null)
         }
     }
@@ -79,9 +86,11 @@ class NetworkMonitor(
     fun register() {
         if (registered) return
         try {
-            connectivity.requestNetwork(request, callback)
             registered = true
+            connectivity.requestNetwork(request, callback)
         } catch (e: Exception) {
+            registered = false
+            upstream.reset()
             LogUtil.e(AppConfig.TAG, "NetworkMonitor: Failed to request network", e)
         }
     }
@@ -90,11 +99,12 @@ class NetworkMonitor(
      * Stops watching and drops the tracked state. Safe to call more than once.
      */
     fun unregister() {
+        val wasRegistered = registered
+        registered = false
         handoverJob?.cancel()
         handoverJob = null
-        upstream = null
-        if (!registered) return
-        registered = false
+        upstream.reset()
+        if (!wasRegistered) return
         try {
             connectivity.unregisterNetworkCallback(callback)
         } catch (e: Exception) {
@@ -103,12 +113,22 @@ class NetworkMonitor(
     }
 
     private fun scheduleHandover(network: Network) {
+        val ticket = upstream.ticket(network) ?: return
         LogUtil.i(AppConfig.TAG, "NetworkMonitor: Upstream is now $network")
         handoverJob?.cancel()
         handoverJob = CoroutineScope(Dispatchers.IO).launch {
             try {
                 delay(HANDOVER_DEBOUNCE_MS)
+                if (!registered || !upstream.isCurrent(network, ticket)) return@launch
                 onHandover()
+                // At most two additional attempts on the same upstream generation.
+                // Cancellation and the session callback both gate each retry.
+                for (waitMs in listOf(2000L, 5000L)) {
+                    if (!registered || !upstream.isCurrent(network, ticket) || !shouldRetryHandover()) break
+                    kotlinx.coroutines.delay(waitMs)
+                    if (!registered || !upstream.isCurrent(network, ticket) || !shouldRetryHandover()) break
+                    onHandover()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

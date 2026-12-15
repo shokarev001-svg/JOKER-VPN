@@ -16,6 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,6 +108,7 @@ fun SettingsScreen(
     val scrollState = rememberScrollState()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val systemVpnSettingsAvailable by viewModel.systemVpnSettingsAvailable.collectAsStateWithLifecycle()
+    var shieldExpanded by rememberSaveable { mutableStateOf(true) }
     var uiSettingsExpanded by rememberSaveable { mutableStateOf(true) }
     var vpnSettingsExpanded by rememberSaveable { mutableStateOf(true) }
     var coreSettingsExpanded by rememberSaveable { mutableStateOf(true) }
@@ -235,6 +239,44 @@ fun SettingsScreen(
                 .verticalScrollbar(scrollState)
                 .verticalScroll(scrollState)
         ) {
+            CollapsiblePreferenceGroupHeader(
+                title = stringResource(R.string.shield_title),
+                expanded = shieldExpanded,
+                onExpandedChange = { shieldExpanded = it }
+            )
+            if (shieldExpanded) {
+                Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = stringResource(R.string.shield_status),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.shield_preview),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        ShieldStatusRow(R.string.shield_mode,
+                            if (isVpn && !enableRootMode) R.string.shield_mode_vpn else R.string.shield_mode_other)
+                        ShieldStatusRow(R.string.shield_lan,
+                            if (proxySharing) R.string.shield_enabled else R.string.shield_disabled)
+                        ShieldStatusRow(R.string.shield_boot,
+                            if (isBooted) R.string.shield_enabled else R.string.shield_disabled)
+                        ShieldStatusRow(R.string.shield_recovery, R.string.shield_recovery_summary)
+                        ShieldStatusRow(R.string.shield_reserve, R.string.shield_reserve_summary)
+                        ShieldStatusRow(R.string.shield_tunnel, R.string.shield_tunnel_summary)
+                        ShieldStatusRow(R.string.shield_network, R.string.shield_network_summary)
+                    }
+                }
+                if (systemVpnSettingsAvailable) {
+                    SettingsMenuItem(
+                        title = stringResource(R.string.shield_android),
+                        subtitle = stringResource(R.string.shield_android_summary),
+                        onClick = onSystemVpnSettingsClicked
+                    )
+                }
+            }
+
             CollapsiblePreferenceGroupHeader(
                 title = stringResource(R.string.title_ui_settings),
                 expanded = uiSettingsExpanded,
@@ -720,4 +762,11 @@ fun SettingsScreen(
             NavigationBarsSpacer()
         }
     }
+}
+
+@Composable
+private fun ShieldStatusRow(title: Int, summary: Int) {
+    Spacer(modifier = Modifier.height(12.dp))
+    Text(text = stringResource(title), style = MaterialTheme.typography.titleSmall)
+    Text(text = stringResource(summary), style = MaterialTheme.typography.bodySmall)
 }

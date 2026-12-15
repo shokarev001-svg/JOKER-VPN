@@ -1,0 +1,17 @@
+[Unit]
+Description=JOKER encrypted ledger export (local only)
+After=joker-activation.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/joker-shield/scheduled_backup.py --database /var/lib/joker-activation/ledger.sqlite3 --directory /var/lib/joker-encrypted-backup --recipient-file /etc/joker-backup/recipient.txt --key-file /etc/joker-backup/checkpoint.key
+StateDirectory=joker-encrypted-backup
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=240
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectHome=true
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX

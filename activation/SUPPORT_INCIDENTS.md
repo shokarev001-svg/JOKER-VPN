@@ -1,0 +1,3 @@
+# Support incident signals
+
+For the five-person beta, flag two or more distinct authenticated subscription pseudonyms with unresolved reports of the same category in the last 30 minutes. Exclude anonymous reports, resolved tickets, old/future timestamps and OTHER. The threshold is a provisional beta heuristic, not evidence of an actual VPN outage or a percentage of affected subscribers. The dashboard reads aggregate counts only. No restarts or configuration changes. CLI: python3 activation/support_incidents.py --database PATH. Exit 0: below threshold; 2: possible incident; 1: unavailable. This is a read-only input for a future notification runner, not an installed timer or push notification. No deployment.

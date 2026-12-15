@@ -1,0 +1,13 @@
+# Self-service recovery — staging only
+
+Authenticated active members create a separate 256-bit one-use recovery code, save it outside the app, and enter it after reinstall or on another phone. Only the digest is stored. Creating a replacement invalidates the previous code. The original voucher is never accepted as a recovery credential. Transfer preserves exact expiry and voucher history, revokes old installation token and rotates VPN identity atomically. Destination retrieves membership status and its personal profile through the existing API. Old established VPN sessions may persist until disconnected; do not claim immediate disconnection or device attestation.
+
+Server routes are disabled by default; --enable-self-recovery is for isolated staging. Existing admin transfer remains available, independently verified. No plaintext credentials in logs, screenshots, support reports or public files. Codes must be handled as bearer secrets, not sent to support. No automatic clipboard or cloud backup of credentials.
+
+The Android candidate implements explicit create/replace confirmation, protected display, manual backup guidance, recovery input, destination status reconciliation and profile retrieval. The active member can create a fresh code after transfer. These flows require physical-device acceptance. Do not recover into an existing membership. Reinstallation without a saved recovery code needs verified support-assisted recovery.
+
+Before deployment: verify TLS and rate limiting on both routes, review proxy logs, encrypted backup/restore and revocation reconciliation (including prevention of resurrecting replaced/consumed codes), staging database migration and rollback, all activation nodes updated, Xray sync and old-session termination behavior. Test actual signed upgrade, fresh install and recovery on physical Android, new and revoked credentials, expiry and Wi-Fi/mobile. Existing beta remains untouched until approved.
+
+## Signing and release selection
+
+The proposed permanent signing workflow adds a separate `enable_self_recovery` boolean, default false. It controls only the Android build feature and verifies the generated release BuildConfig. It does not enable any server route, authorize signing, change the permanent certificate, or bypass the protected signing environment. Leave it false until recovery staging and deployment gates are satisfied. `approve_signing` remains separately required, and the signing job remains restricted to `feature/joker-activation` with the original protected environment. A signed APK must still be compared with the exact previous APK and tested on a physical Android before distribution. The full candidate retains the broad Shield changes; integration review remains required.

@@ -12,6 +12,7 @@ import com.tencent.mmkv.MMKV
 import com.tencent.mmkv.MMKVHandler
 import com.tencent.mmkv.MMKVLogLevel
 import com.tencent.mmkv.MMKVRecoverStrategic
+import com.v2ray.ang.joker.shield.BetaRoutingDefaults
 import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
 import com.v2ray.ang.AppConfig.PREF_IS_BOOTED
 import com.v2ray.ang.AppConfig.PREF_ROUTING_RULESET
@@ -35,6 +36,63 @@ import kotlinx.coroutines.flow.drop
 internal class ProfileStorageException(message: String) : IllegalStateException(message)
 
 object MmkvManager {
+
+    private val betaRouting by lazy { BetaRoutingPreferences(settingsStorage) }
+
+    /** Called on IO; one persisted credential makes lost-response redemption retries safe. */
+    fun getOrCreateMembershipToken(): String = getOrCreateMembershipToken(settingsStorage)
+
+    internal fun getOrCreateMembershipToken(store: MMKV): String = synchronized(store) {
+        store.lock()
+        try {
+            val key = "JOKER_MEMBERSHIP_TOKEN_V1"
+            val stored = store.decodeString(key)
+            if (stored != null) {
+                check(Regex("[0-9a-f]{64}").matches(stored))
+                stored
+            } else {
+                val bytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+                val token = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+                check(store.encode(key, token))
+                token
+            }
+        } finally {
+            store.unlock()
+        }
+    }
+
+    /** An installation-local profile GUID, deliberately unrelated to the secret VLESS UUID. */
+    const val MEMBERSHIP_PROFILE_GUID = "f8748590b67a4f60a37f4281364f403a"
+
+    fun saveMembershipProfile(config: ProfileItem): String = withProfileIndexLock {
+        val guid = MEMBERSHIP_PROFILE_GUID
+        val oldPayload = profileFullStorage.decodeString(guid)
+        val previous = decodeServerConfig(guid)
+        val profile = config.copy(subscriptionId = previous?.subscriptionId.orEmpty())
+        val indexKey = serverListKey(profile.subscriptionId)
+        val oldIndex = mainStorage.decodeString(indexKey)
+        val index = decodeServerList(profile.subscriptionId).apply {
+            if (!contains(guid)) add(0, guid)
+        }
+        commitMembershipProfile(
+            savePayload = {
+                requireStorageWrite(profileFullStorage.encode(guid, JsonUtil.toJson(profile)), "Failed to save membership profile")
+            },
+            saveIndex = {
+                requireStorageWrite(persistServerList(index, profile.subscriptionId), "Failed to publish membership profile")
+            },
+            restorePayload = {
+                if (oldPayload == null) profileFullStorage.remove(guid)
+                else requireStorageWrite(profileFullStorage.encode(guid, oldPayload), "Failed to restore membership profile")
+            },
+            restoreIndex = {
+                if (oldIndex == null) mainStorage.remove(indexKey)
+                else requireStorageWrite(mainStorage.encode(indexKey, oldIndex), "Failed to restore membership index")
+            },
+        )
+        // Selection/connection remains an explicit main-screen action.
+        guid
+    }
 
     //region private
 
@@ -147,6 +205,16 @@ object MmkvManager {
             logLevel,
             recoveryHandler
         )
+        if (BuildConfig.JOKER_FIVE_USER_ROUTING) {
+            betaRouting.initialize {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                BetaRoutingDefaults.isNewInstall(info.firstInstallTime, info.lastUpdateTime)
+            }
+        }
+    }
+
+    internal fun applyBetaRoutingBeforeTunnel(lockdownDisabled: Boolean) {
+        betaRouting.applyBeforeTunnel(lockdownDisabled)
     }
 
     private fun recoverFromStorageError(mmapID: String, error: String): MMKVRecoverStrategic {
@@ -935,7 +1003,7 @@ object MmkvManager {
      * @return The settings value.
      */
     fun decodeSettingsBool(key: String): Boolean {
-        return settingsStorage.decodeBool(key, false)
+        return decodeSettingsBool(key, false)
     }
 
     /**
