@@ -7,6 +7,10 @@ on:
         description: "Explicitly authorize permanent APK signing after review"
         type: boolean
         default: false
+      enable_self_recovery:
+        description: "Expose recovery UI only after staging recovery acceptance"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -78,11 +82,28 @@ jobs:
         working-directory: V2rayNG
         env:
           JOKER_ACTIVATION_URL: https://195.133.20.123:8444
+          ORG_GRADLE_PROJECT_jokerSelfRecovery: ${{ inputs.enable_self_recovery }}
         run: |
           python3 -m unittest discover -s ../activation -v
           chmod +x gradlew
           ./gradlew :app:testPlaystoreDebugUnitTest --tests '*Membership*Test' --no-daemon
           ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin :app:assemblePlaystoreDebug :app:assemblePlaystoreRelease --no-daemon
+      - name: Verify selected recovery feature in release build configuration
+        env:
+          EXPECT_RECOVERY: ${{ inputs.enable_self_recovery }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          expected = os.environ["EXPECT_RECOVERY"]
+          assert expected in ("true", "false")
+          files = list(Path("V2rayNG/app/build/generated").rglob("BuildConfig.java"))
+          release = [p for p in files if "playstore" in str(p).lower() and "release" in str(p).lower()]
+          assert release, "Missing generated release BuildConfig"
+          assert all(f"JOKER_SELF_RECOVERY = {expected};" in p.read_text() for p in release)
+          assert all('JOKER_ACTIVATION_URL = "https://195.133.20.123:8444"' in p.read_text() for p in release)
+          print("Recovery feature selection verified:", expected)
+          PY
       - name: Prepare unsigned artifact
         run: |
           set -euo pipefail
