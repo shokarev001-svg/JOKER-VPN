@@ -2,7 +2,7 @@ name: JOKER integrated beta — unsigned preflight
 
 on:
   push:
-    branches: [beta/integrated-release-candidate, release/subscriber-upgrade-2.3.18, feature/subscriber-self-recovery, release/recovery-signing-preparation]
+    branches: [beta/integrated-release-candidate, release/subscriber-upgrade-2.3.18, feature/subscriber-self-recovery, release/recovery-signing-preparation, release/beta-routing-signing-preparation]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/beta/integrated-release-candidate' || github.ref == 'refs/heads/release/subscriber-upgrade-2.3.18' || github.ref == 'refs/heads/feature/subscriber-self-recovery' || github.ref == 'refs/heads/release/recovery-signing-preparation'
+    if: github.ref == 'refs/heads/beta/integrated-release-candidate' || github.ref == 'refs/heads/release/subscriber-upgrade-2.3.18' || github.ref == 'refs/heads/feature/subscriber-self-recovery' || github.ref == 'refs/heads/release/recovery-signing-preparation' || github.ref == 'refs/heads/release/beta-routing-signing-preparation'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -85,6 +85,7 @@ jobs:
         env:
           JOKER_ACTIVATION_URL: https://195.133.20.123:8444
           ORG_GRADLE_PROJECT_jokerSelfRecovery: ${{ github.ref == 'refs/heads/feature/subscriber-self-recovery' || github.ref == 'refs/heads/release/recovery-signing-preparation' }}
+          ORG_GRADLE_PROJECT_jokerFiveUserRouting: ${{ github.ref == 'refs/heads/release/beta-routing-signing-preparation' }}
         run: |
           python3 -m unittest discover -s ../activation -v
           chmod +x gradlew
@@ -126,7 +127,9 @@ jobs:
           assert release
           expected_recovery = "true" if os.environ["GITHUB_REF"] in ("refs/heads/feature/subscriber-self-recovery", "refs/heads/release/recovery-signing-preparation") else "false"
           assert all(f"JOKER_SELF_RECOVERY = {expected_recovery};" in p.read_text() for p in release), "Unexpected recovery selection"
-          print("Recovery feature selection verified:", expected_recovery)
+          expected_routing = "true" if os.environ["GITHUB_REF"] == "refs/heads/release/beta-routing-signing-preparation" else "false"
+          assert all(f"JOKER_FIVE_USER_ROUTING = {expected_routing};" in p.read_text() for p in release), "Unexpected routing selection"
+          print("Recovery and routing feature selections verified:", expected_recovery, expected_routing)
           assert all('JOKER_ACTIVATION_URL = "https://195.133.20.123:8444"' in p.read_text() for p in release)
           print("Unsigned candidate identity, activation configuration and authorities verified")
           PY
