@@ -2,7 +2,7 @@ name: JOKER integrated beta — unsigned preflight
 
 on:
   push:
-    branches: [beta/integrated-release-candidate]
+    branches: [beta/integrated-release-candidate, release/subscriber-recovery-focused-2.3.18]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/beta/integrated-release-candidate'
+    if: github.ref == 'refs/heads/beta/integrated-release-candidate' || github.ref == 'refs/heads/release/subscriber-recovery-focused-2.3.18'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -64,7 +64,12 @@ jobs:
           assert text.count(old) == 1
           # One permanent app alongside both legacy debug installs: no user data is removed.
           text = text.replace(old, 'applicationId = "com.joker.vpn.app"', 1)
-          version = 100000 + int(os.environ['GITHUB_RUN_NUMBER'])
+          run_number = int(os.environ['GITHUB_RUN_NUMBER'])
+          # Preflight workflow numbers are not permanent signing workflow numbers.
+          # Use a synthetic newer code for this unsigned subscriber candidate only.
+          if os.environ['GITHUB_REF'] == 'refs/heads/release/subscriber-recovery-focused-2.3.18':
+              run_number = max(27, run_number)
+          version = 100000 + run_number
           assert 100000 < version < 1000000000
           text, count = re.subn(r'versionCode = \d+', f'versionCode = {version}', text, count=1)
           assert count == 1
@@ -79,6 +84,7 @@ jobs:
         working-directory: V2rayNG
         env:
           JOKER_ACTIVATION_URL: https://195.133.20.123:8444
+          ORG_GRADLE_PROJECT_jokerSelfRecovery: ${{ github.ref == 'refs/heads/release/subscriber-recovery-focused-2.3.18' }}
         run: |
           python3 -m unittest discover -s ../activation -v
           chmod +x gradlew
@@ -104,7 +110,10 @@ jobs:
           from pathlib import Path
           from release_identity import PACKAGE, playstore_arm64_version, verify_badging
           temp = Path(os.environ["RUNNER_TEMP"])
-          verify_badging((temp / "rc-badging.txt").read_text(), playstore_arm64_version(int(os.environ["GITHUB_RUN_NUMBER"])))
+          run_number = int(os.environ['GITHUB_RUN_NUMBER'])
+          if os.environ['GITHUB_REF'] == 'refs/heads/release/subscriber-recovery-focused-2.3.18':
+              run_number = max(27, run_number)
+          verify_badging((temp / "rc-badging.txt").read_text(), playstore_arm64_version(run_number))
           root = ET.parse(temp / "rc-manifest.xml").getroot()
           ns = "{http://schemas.android.com/apk/res/android}"
           assert root.attrib["package"] == PACKAGE

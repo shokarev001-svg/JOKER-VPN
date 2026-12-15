@@ -37,22 +37,24 @@ internal class ProfileStorageException(message: String) : IllegalStateException(
 object MmkvManager {
 
     /** Called on IO; one persisted credential makes lost-response redemption retries safe. */
-    fun getOrCreateMembershipToken(): String = synchronized(settingsStorage) {
-        settingsStorage.lock()
+    fun getOrCreateMembershipToken(): String = getOrCreateMembershipToken(settingsStorage)
+
+    internal fun getOrCreateMembershipToken(store: MMKV): String = synchronized(store) {
+        store.lock()
         try {
             val key = "JOKER_MEMBERSHIP_TOKEN_V1"
-            val stored = settingsStorage.decodeString(key)
+            val stored = store.decodeString(key)
             if (stored != null) {
                 check(Regex("[0-9a-f]{64}").matches(stored))
                 stored
             } else {
                 val bytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
                 val token = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
-                check(settingsStorage.encode(key, token))
+                check(store.encode(key, token))
                 token
             }
         } finally {
-            settingsStorage.unlock()
+            store.unlock()
         }
     }
 

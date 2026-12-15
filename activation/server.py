@@ -19,6 +19,7 @@ from pathlib import Path
 DAY = 86400
 TOKEN = re.compile(r"[0-9a-f]{64}")
 KEY = re.compile(r"JOKER-[A-F0-9]{48}")
+RECOVERY_CODE = re.compile(r"JOKER-R-[A-F0-9]{64}")
 
 
 class Rejected(Exception):
@@ -62,8 +63,9 @@ def validate_endpoint(value):
 
 
 class Ledger:
-    def __init__(self, path, clock=time.time, endpoint=None):
+    def __init__(self, path, clock=time.time, endpoint=None, self_recovery_enabled=False):
         self.path, self.clock = str(path), clock
+        self.self_recovery_enabled = self_recovery_enabled
         self.endpoint = validate_endpoint(endpoint) if endpoint is not None else None
         with self.connect() as db:
             db.executescript('''
@@ -77,6 +79,8 @@ class Ledger:
                     uuid TEXT NOT NULL UNIQUE);
                 CREATE TABLE IF NOT EXISTS revoked_tokens (
                     token_hash TEXT PRIMARY KEY, revoked_at INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS membership_recovery_codes (
+                    code_hash TEXT PRIMARY KEY, owner TEXT NOT NULL UNIQUE);
             ''')
             # Additive migration: preserve membership dates and redeemed vouchers.
             db.execute('BEGIN IMMEDIATE')
@@ -113,24 +117,74 @@ class Ledger:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             now = int(self.clock())
-            row = db.execute("SELECT expires FROM members WHERE token_hash=?", (old_owner,)).fetchone()
-            if row is None or row[0] <= now:
-                return False
-            if db.execute("SELECT 1 FROM members WHERE token_hash=?", (new_owner,)).fetchone():
-                return False
-            if db.execute("SELECT 1 FROM revoked_tokens WHERE token_hash IN (?,?)",
-                          (old_owner,new_owner)).fetchone():
-                return False
-            if not db.execute("SELECT 1 FROM vpn_credentials WHERE token_hash=?", (old_owner,)).fetchone():
-                return False
-            db.execute("INSERT INTO members VALUES (?,?)", (new_owner,row[0]))
-            db.execute("INSERT INTO vpn_credentials VALUES (?,?)", (new_owner,str(uuid.uuid4())))
-            db.execute("UPDATE vouchers SET owner=? WHERE owner=?", (new_owner,old_owner))
-            db.execute("DELETE FROM vpn_credentials WHERE token_hash=?", (old_owner,))
-            db.execute("DELETE FROM members WHERE token_hash=?", (old_owner,))
-            db.execute("INSERT INTO revoked_tokens VALUES (?,?)", (old_owner,now))
-            record_action(db, "MEMBERSHIP_TRANSFERRED", now)
-            return True
+            return self._transfer_in_transaction(db, old_owner, new_owner, now)
+
+    @staticmethod
+    def _transfer_in_transaction(db, old_owner, new_owner, now):
+        if old_owner == new_owner:
+            return False
+        row = db.execute("SELECT expires FROM members WHERE token_hash=?", (old_owner,)).fetchone()
+        if row is None or row[0] <= now:
+            return False
+        if db.execute("SELECT 1 FROM members WHERE token_hash=?", (new_owner,)).fetchone():
+            return False
+        if db.execute("SELECT 1 FROM revoked_tokens WHERE token_hash IN (?,?)",
+                      (old_owner,new_owner)).fetchone():
+            return False
+        if not db.execute("SELECT 1 FROM vpn_credentials WHERE token_hash=?", (old_owner,)).fetchone():
+            return False
+        db.execute("INSERT INTO members VALUES (?,?)", (new_owner,row[0]))
+        db.execute("INSERT INTO vpn_credentials VALUES (?,?)", (new_owner,str(uuid.uuid4())))
+        db.execute("UPDATE vouchers SET owner=? WHERE owner=?", (new_owner,old_owner))
+        db.execute("DELETE FROM vpn_credentials WHERE token_hash=?", (old_owner,))
+        # Old administrator-only ledgers may not have the optional recovery table.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='membership_recovery_codes'").fetchone():
+            db.execute("DELETE FROM membership_recovery_codes WHERE owner=?", (old_owner,))
+        db.execute("DELETE FROM members WHERE token_hash=?", (old_owner,))
+        db.execute("INSERT INTO revoked_tokens VALUES (?,?)", (old_owner,now))
+        record_action(db, "MEMBERSHIP_TRANSFERRED", now)
+        return True
+
+    def issue_recovery_code(self, token):
+        """Generate a high-entropy one-use credential for an authenticated active member."""
+        if not self.self_recovery_enabled:
+            raise Rejected('recovery_disabled')
+        if not isinstance(token, str) or not TOKEN.fullmatch(token):
+            raise Rejected('invalid_token')
+        owner = self.digest(token)
+        code = 'JOKER-R-' + secrets.token_hex(32).upper()
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            now = int(self.clock())
+            row = db.execute('SELECT expires FROM members WHERE token_hash=?', (owner,)).fetchone()
+            if not row or row[0] <= now or db.execute(
+                    'SELECT 1 FROM revoked_tokens WHERE token_hash=?', (owner,)).fetchone():
+                raise Rejected('recovery_unavailable')
+            db.execute('DELETE FROM membership_recovery_codes WHERE owner=?', (owner,))
+            db.execute('INSERT INTO membership_recovery_codes VALUES (?,?)', (self.digest(code), owner))
+        return {'recovery_code': code}
+
+    def recover_membership(self, token, code):
+        """Transfer once, atomically; the destination token must not own a membership."""
+        if not self.self_recovery_enabled:
+            raise Rejected('recovery_disabled')
+        if not isinstance(token, str) or not TOKEN.fullmatch(token):
+            raise Rejected('invalid_token')
+        if not isinstance(code, str) or not RECOVERY_CODE.fullmatch(code):
+            raise Rejected('recovery_unavailable')
+        target = self.digest(token)
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            now = int(self.clock())
+            code_hash = self.digest(code)
+            row = db.execute('SELECT owner FROM membership_recovery_codes WHERE code_hash=?',
+                             (code_hash,)).fetchone()
+            if not row or not self._transfer_in_transaction(db, row[0], target, now):
+                raise Rejected('recovery_unavailable')
+            db.execute('DELETE FROM membership_recovery_codes WHERE code_hash=?', (code_hash,))
+        # If a response is lost, the destination can query status with its existing token.
+        return {'status': 'transferred'}
+
 
     def rotate_profile(self, owner):
         """Local administrator only. Rotate UUID without changing subscription dates."""
@@ -221,7 +275,10 @@ def handler(ledger):
             self.wfile.write(data)
 
         def do_POST(self):
-            if self.path not in ('/v1/status', '/v1/redeem'):
+            recovery_paths = ('/v1/recovery/issue', '/v1/recovery/redeem')
+            if self.path in recovery_paths and not getattr(ledger, 'self_recovery_enabled', False):
+                return self.reply(404, {'error': 'not_found'})
+            if self.path not in ('/v1/status', '/v1/redeem', *recovery_paths):
                 return self.reply(404, {'error': 'not_found'})
             try:
                 size = int(self.headers.get('Content-Length', '0'))
@@ -233,6 +290,14 @@ def handler(ledger):
                 payload = json.loads(self.rfile.read(size))
                 if not isinstance(payload, dict):
                     raise ValueError()
+                if self.path == '/v1/recovery/issue':
+                    if payload:
+                        raise ValueError()
+                    return self.reply(200, ledger.issue_recovery_code(auth[7:]))
+                if self.path == '/v1/recovery/redeem':
+                    if set(payload) != {'recovery_code'}:
+                        raise ValueError()
+                    return self.reply(200, ledger.recover_membership(auth[7:], payload['recovery_code']))
                 key = payload.get('key', '') if self.path == '/v1/redeem' else None
                 include_profile = payload.get('include_profile', False)
                 if type(include_profile) is not bool or (include_profile and self.path != '/v1/status'):
@@ -263,6 +328,7 @@ def main():
     transfer.add_argument('--confirm', action='store_true', required=True)
     serve = sub.add_parser('serve')
     serve.add_argument('--port', type=int, default=8088)
+    serve.add_argument('--enable-self-recovery', action='store_true', help='Staging only until recovery acceptance gates pass')
     serve.add_argument('--endpoint', default='/etc/joker-activation/vpn-endpoint.json')
     args = parser.parse_args()
     if args.command in ('rotate-profile', 'transfer-membership'):
@@ -295,7 +361,8 @@ def main():
     endpoint = None
     if args.command == 'serve' and Path(args.endpoint).exists():
         endpoint = json.loads(Path(args.endpoint).read_text())
-    ledger = Ledger(args.database, endpoint=endpoint)
+    ledger = Ledger(args.database, endpoint=endpoint,
+                    self_recovery_enabled=getattr(args, 'enable_self_recovery', False))
     if args.command == 'issue':
         print(ledger.issue(args.days, args.valid_days))
     else:
