@@ -1,5 +1,7 @@
 package com.v2ray.ang.ui.membership
 
+import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +25,11 @@ import com.v2ray.ang.ui.base.BaseComponentActivity
 class MembershipActivity : BaseComponentActivity() {
     private val model: MembershipViewModel by viewModels()
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (model.recoveryConfigured) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
     @Composable
     override fun ScreenContent() {
         val state by model.state.collectAsStateWithLifecycle()
@@ -34,7 +41,7 @@ class MembershipActivity : BaseComponentActivity() {
             owner.lifecycle.addObserver(observer)
             onDispose { owner.lifecycle.removeObserver(observer) }
         }
-        MembershipScreen(state, model::onAction, ::finish) {
+        MembershipScreen(state, model.recoveryConfigured, model::onAction, ::finish) {
             // Only an explicit tap returns a connection request to the main activity.
             setResult(RESULT_OK)
             finish()
@@ -43,10 +50,34 @@ class MembershipActivity : BaseComponentActivity() {
 }
 
 @Composable
-private fun MembershipScreen(state: MembershipUiState, onAction: (MembershipAction) -> Unit, onBack: () -> Unit, onConnect: () -> Unit) {
+private fun MembershipScreen(state: MembershipUiState, recoveryConfigured: Boolean, onAction: (MembershipAction) -> Unit, onBack: () -> Unit, onConnect: () -> Unit) {
     // A voucher is transient secret input, deliberately not written to saved-instance state.
     var key by remember { mutableStateOf("") }
+    var recoveryInput by remember { mutableStateOf("") }
+    var confirmIssue by remember { mutableStateOf(false) }
+    var confirmRecovery by remember { mutableStateOf(false) }
     val profileName = stringResource(R.string.joker_membership_profile_name)
+    if (confirmIssue) {
+        AlertDialog(onDismissRequest = { confirmIssue = false },
+            title = { Text(stringResource(R.string.joker_recovery_create)) },
+            text = { Text(stringResource(R.string.joker_recovery_create_warning)) },
+            confirmButton = { TextButton(onClick = { confirmIssue = false; onAction(MembershipAction.IssueRecovery) }) {
+                Text(stringResource(R.string.joker_recovery_create))
+            } },
+            dismissButton = { TextButton(onClick = { confirmIssue = false }) { Text(stringResource(android.R.string.cancel)) } })
+    }
+    if (confirmRecovery) {
+        AlertDialog(onDismissRequest = { confirmRecovery = false },
+            title = { Text(stringResource(R.string.joker_recovery_restore)) },
+            text = { Text(stringResource(R.string.joker_recovery_transfer_warning)) },
+            confirmButton = { TextButton(onClick = {
+                confirmRecovery = false
+                val code = recoveryInput
+                recoveryInput = ""
+                onAction(MembershipAction.Recover(code, profileName))
+            }) { Text(stringResource(R.string.joker_recovery_restore)) } },
+            dismissButton = { TextButton(onClick = { confirmRecovery = false }) { Text(stringResource(android.R.string.cancel)) } })
+    }
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
             .imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -87,7 +118,31 @@ private fun MembershipScreen(state: MembershipUiState, onAction: (MembershipActi
                     MembershipError.PROFILE_UNAVAILABLE -> R.string.joker_membership_profile_unavailable
                     MembershipError.NOT_ACTIVE -> R.string.joker_membership_profile_inactive
                     MembershipError.STORAGE -> R.string.joker_membership_profile_storage
+                    MembershipError.RECOVERY_UNAVAILABLE -> R.string.joker_recovery_unavailable
                 }), color = MaterialTheme.colorScheme.error)
+            }
+            if (recoveryConfigured) {
+                if (state.membership?.status == "active") {
+                    OutlinedButton(onClick = { confirmIssue = true }, enabled = !state.loading,
+                        modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.joker_recovery_create)) }
+                    state.recoveryCode?.let { secret ->
+                        Text(stringResource(R.string.joker_recovery_save_warning))
+                        Text(secret.value, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = { onAction(MembershipAction.HideRecovery) }) {
+                            Text(stringResource(R.string.joker_recovery_hide))
+                        }
+                    }
+                } else if (state.membership?.status == "inactive") {
+                    OutlinedTextField(value = recoveryInput,
+                        onValueChange = { if (it.length <= 96) recoveryInput = it },
+                        label = { Text(stringResource(R.string.joker_recovery_input)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        enabled = !state.loading, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = { confirmRecovery = true },
+                        enabled = !state.loading && recoveryInput.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.joker_recovery_restore)) }
+                }
             }
             OutlinedTextField(value = key, onValueChange = { if (it.length <= 128) key = it },
                 label = { Text(stringResource(R.string.joker_membership_key)) },
