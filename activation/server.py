@@ -137,6 +137,9 @@ class Ledger:
         db.execute("INSERT INTO vpn_credentials VALUES (?,?)", (new_owner,str(uuid.uuid4())))
         db.execute("UPDATE vouchers SET owner=? WHERE owner=?", (new_owner,old_owner))
         db.execute("DELETE FROM vpn_credentials WHERE token_hash=?", (old_owner,))
+        # Old administrator-only ledgers may not have the optional recovery table.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='membership_recovery_codes'").fetchone():
+            db.execute("DELETE FROM membership_recovery_codes WHERE owner=?", (old_owner,))
         db.execute("DELETE FROM members WHERE token_hash=?", (old_owner,))
         db.execute("INSERT INTO revoked_tokens VALUES (?,?)", (old_owner,now))
         record_action(db, "MEMBERSHIP_TRANSFERRED", now)
