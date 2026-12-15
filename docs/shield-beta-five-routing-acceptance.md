@@ -29,3 +29,7 @@ Use a controlled test app or endpoint to verify egress; mere service reachabilit
 ## Release gate
 
 No distribution, activation changes, or server modifications before a verified signed beta APK and owner approval. Do not treat this document or a successful CI build as a passed device test. Expand beyond five participants only after the agreed seven-day trial and approval.
+
+## Build selection for 2.3.18
+
+The proposed permanent signing workflow adds `enable_five_user_routing` (default false). Select it only for the reviewed five-user beta after verifying official package IDs and explaining the direct routes. The separate unsigned preflight on `release/beta-routing-signing-preparation` exercises the enabled build flag and checks generated release BuildConfig. This does not prove that first-run initialization or physical routing works. Existing installations must keep their preferences. Recovery selection and signing approval remain independent; the protected signing job is unchanged. No live server change or distribution is authorized by this build option.
