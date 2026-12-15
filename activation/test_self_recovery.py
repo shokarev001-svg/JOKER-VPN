@@ -39,6 +39,23 @@ class SelfRecoveryTest(unittest.TestCase):
             self.ledger.issue_recovery_code(self.old)
         self.assertNotIn(code.encode(), self.path.read_bytes())
 
+    def test_disabled_recovery_preserves_unconsumed_code_across_restart(self):
+        code = self.issue()
+        disabled = Ledger(self.path, lambda: self.now)
+        with self.assertRaises(Rejected):
+            disabled.issue_recovery_code(self.old)
+        with self.assertRaises(Rejected):
+            disabled.recover_membership(self.new, code)
+        self.assertEqual(disabled.status(self.old)["expires_at"], self.before["expires_at"])
+        self.assertEqual(disabled.status(self.new)["status"], "inactive")
+        enabled = Ledger(self.path, lambda: self.now, self_recovery_enabled=True)
+        self.assertEqual(enabled.recover_membership(self.new, code)["status"], "transferred")
+        self.assertEqual(enabled.status(self.new)["expires_at"], self.before["expires_at"])
+        with self.assertRaises(Rejected):
+            enabled.recover_membership(self.other, code)
+        with self.assertRaises(Rejected):
+            enabled.status(self.old)
+
     def test_reissue_invalidates_old_code(self):
         first, second = self.issue(), self.issue()
         self.assertNotEqual(first, second)
@@ -96,6 +113,7 @@ class SelfRecoveryTest(unittest.TestCase):
                 conn.close()
         try:
             self.assertEqual(request("/v1/recovery/issue", {}, self.old)[0], 404)
+            self.assertEqual(request("/v1/recovery/redeem", {"recovery_code": "invalid"}, self.new)[0], 404)
             self.ledger.self_recovery_enabled = True
             self.assertEqual(request("/v1/recovery/issue", {})[0], 401)
             self.assertEqual(request("/v1/recovery/issue", {"unexpected": True}, self.old)[0], 400)
