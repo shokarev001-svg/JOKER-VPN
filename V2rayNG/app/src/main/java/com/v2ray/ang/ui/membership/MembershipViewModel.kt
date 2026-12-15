@@ -14,18 +14,26 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+class RecoverySecret(val value: String) {
+    override fun toString() = "[redacted]"
+}
+
 data class MembershipUiState(
     val configured: Boolean,
     val loading: Boolean = false,
     val membership: Membership? = null,
     val error: MembershipError? = null,
     val profileSaved: Boolean = false,
+    val recoveryCode: RecoverySecret? = null,
 )
 
 sealed interface MembershipAction {
     data object Refresh : MembershipAction
     data class Redeem(val key: String, val profileName: String? = null) : MembershipAction
     data class PrepareProfile(val name: String) : MembershipAction
+    data object IssueRecovery : MembershipAction
+    data object HideRecovery : MembershipAction
+    class Recover(val code: String, val name: String) : MembershipAction
 }
 
 /** Independently testable owner of loading, validation and server results. */
@@ -33,8 +41,18 @@ class MembershipController(private val source: MembershipSource, private val sco
     private val mutableState = MutableStateFlow(MembershipUiState(configured = source.configured))
     val state = mutableState.asStateFlow()
 
+    val recoveryConfigured = source.recoveryConfigured
+
     fun onAction(action: MembershipAction) {
+        if (action == MembershipAction.HideRecovery) {
+            mutableState.value = state.value.copy(recoveryCode = null)
+            return
+        }
         if (state.value.loading) return
+        if (action == MembershipAction.IssueRecovery || action is MembershipAction.Recover) {
+            onRecovery(action)
+            return
+        }
         if (!source.configured) {
             mutableState.value = MembershipUiState(false, error = MembershipError.UNAVAILABLE)
             return
@@ -85,10 +103,58 @@ class MembershipController(private val source: MembershipSource, private val sco
             }
         }
     }
+    private fun onRecovery(action: MembershipAction) {
+        val previous = state.value.copy(recoveryCode = null)
+        if (!recoveryConfigured) {
+            mutableState.value = previous.copy(error = MembershipError.RECOVERY_UNAVAILABLE)
+            return
+        }
+        val recovery = action as? MembershipAction.Recover
+        val code = recovery?.code?.trim()?.uppercase(Locale.ROOT)
+        if ((recovery == null && previous.membership?.status != "active") ||
+            (recovery != null && (previous.membership?.status != "inactive" ||
+                code == null || !Regex("JOKER-R-[A-F0-9]{64}").matches(code) ||
+                recovery.name.isBlank() || recovery.name.length > 100))) {
+            mutableState.value = previous.copy(error = MembershipError.RECOVERY_UNAVAILABLE)
+            return
+        }
+        mutableState.value = MembershipUiState(true, loading = true)
+        scope.launch {
+            try {
+                if (recovery == null) {
+                    val secret = source.issueRecoveryCode()
+                    mutableState.value = previous.copy(error = null, recoveryCode = RecoverySecret(secret))
+                } else {
+                    val membership = try {
+                        source.recover(requireNotNull(code))
+                    } catch (error: MembershipException) {
+                        // A transfer can commit before a response is lost. Reconcile with
+                        // the destination credential, never redeem another voucher.
+                        val observed = source.fetch()
+                        if (observed.status != "active") throw error
+                        observed
+                    }
+                    if (membership.status != "active") throw MembershipException(MembershipError.RECOVERY_UNAVAILABLE)
+                    try {
+                        val prepared = source.prepareProfile(recovery.name)
+                        mutableState.value = MembershipUiState(true, membership = prepared,
+                            profileSaved = prepared.status == "active")
+                    } catch (error: MembershipException) {
+                        mutableState.value = MembershipUiState(true, membership = membership, error = error.reason)
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: MembershipException) {
+                mutableState.value = MembershipUiState(true, error = error.reason)
+            }
+        }
+    }
 }
 
 class MembershipViewModel : ViewModel() {
     private val controller = MembershipController(MembershipRepository(), viewModelScope)
     val state = controller.state
+    val recoveryConfigured = controller.recoveryConfigured
     fun onAction(action: MembershipAction) = controller.onAction(action)
 }

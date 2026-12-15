@@ -13,8 +13,12 @@ android {
         applicationId = "com.joker.vpn"
         minSdk = 24
         targetSdk = 37
-        versionCode = 754
-        versionName = "2.3.14"
+        versionCode = 758
+        versionName = "2.3.18"
+
+        val fiveUserRouting = providers.gradleProperty("jokerFiveUserRouting").orElse("false").get()
+        require(fiveUserRouting in listOf("true", "false"))
+        buildConfigField("boolean", "JOKER_FIVE_USER_ROUTING", fiveUserRouting)
 
         val activationUrl = providers.environmentVariable("JOKER_ACTIVATION_URL").orElse("").get()
         require(activationUrl.isEmpty() || activationUrl.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?")))
@@ -24,6 +28,10 @@ android {
         require(supportEnabled in listOf("true", "false"))
         require(supportEnabled == "false" || activationUrl.isNotEmpty())
         buildConfigField("boolean", "JOKER_SUPPORT_ENABLED", supportEnabled)
+
+        val selfRecovery = providers.gradleProperty("jokerSelfRecovery").orElse("false").get()
+        require(selfRecovery in listOf("true", "false"))
+        buildConfigField("boolean", "JOKER_SELF_RECOVERY", selfRecovery)
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
@@ -183,6 +191,7 @@ dependencies {
     // Compose Libraries
     implementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.ui)

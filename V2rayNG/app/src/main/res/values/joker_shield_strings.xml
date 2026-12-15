@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shield_title">GLOBAL SHIELD</string>
+    <string name="shield_status">Protection status</string>
+    <string name="shield_preview">Diagnostic preview. Tunnel security, leak prevention and filtering resistance are not yet verified.</string>
+    <string name="shield_mode">Connection mode</string>
+    <string name="shield_mode_vpn">Android VPN mode selected</string>
+    <string name="shield_mode_other">Other mode or root mode selected</string>
+    <string name="shield_lan">LAN proxy sharing</string>
+    <string name="shield_enabled">Enabled in settings</string>
+    <string name="shield_disabled">Disabled in settings</string>
+    <string name="shield_boot">Automatic startup</string>
+    <string name="shield_recovery">Automatic recovery</string>
+    <string name="shield_recovery_summary">Recovery policy under test; automatic failover not enabled.</string>
+    <string name="shield_reserve">Reserve servers</string>
+    <string name="shield_reserve_summary">No verified reserve server status available.</string>
+    <string name="shield_tunnel">Tunnel and leak protection</string>
+    <string name="shield_tunnel_summary">Not verified. A running VPN alone is not proof of protection.</string>
+    <string name="shield_network">Network diagnostics</string>
+    <string name="shield_network_summary">Filtering and outage cannot be distinguished without network tests.</string>
+    <string name="shield_android">Android VPN protection settings</string>
+    <string name="shield_android_summary">Review Always-on VPN and traffic blocking in Android. Changes may interrupt your current VPN.</string>
+</resources>

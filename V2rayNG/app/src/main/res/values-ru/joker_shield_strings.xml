@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shield_title">GLOBAL SHIELD</string>
+    <string name="shield_status">Состояние защиты</string>
+    <string name="shield_preview">Диагностическая бета-версия. Безопасность туннеля, защита от утечек и устойчивость к фильтрации пока не подтверждены.</string>
+    <string name="shield_mode">Режим соединения</string>
+    <string name="shield_mode_vpn">Выбран режим VPN Android</string>
+    <string name="shield_mode_other">Выбран другой режим или root-режим</string>
+    <string name="shield_lan">Доступ к прокси из LAN</string>
+    <string name="shield_enabled">Включён в настройках</string>
+    <string name="shield_disabled">Выключен в настройках</string>
+    <string name="shield_boot">Автозапуск</string>
+    <string name="shield_recovery">Автоматическое восстановление</string>
+    <string name="shield_recovery_summary">Логика восстановления тестируется; автоматическое переключение не включено.</string>
+    <string name="shield_reserve">Резервные серверы</string>
+    <string name="shield_reserve_summary">Нет подтверждённых данных о резервных серверах.</string>
+    <string name="shield_tunnel">Туннель и защита от утечек</string>
+    <string name="shield_tunnel_summary">Не проверено. Запуск VPN сам по себе не подтверждает защиту.</string>
+    <string name="shield_network">Диагностика сети</string>
+    <string name="shield_network_summary">Без сетевых испытаний нельзя отличить фильтрацию от сбоя.</string>
+    <string name="shield_android">Системная защита VPN Android</string>
+    <string name="shield_android_summary">Проверка постоянного VPN и блокировки трафика в Android. Изменения могут прервать текущее подключение.</string>
+</resources>

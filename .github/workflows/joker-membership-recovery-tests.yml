@@ -1,7 +1,7 @@
 name: JOKER Membership Recovery — regression
 on:
   push:
-    branches: [beta/membership-recovery]
+    branches: [beta/membership-recovery, feature/subscriber-self-recovery, feature/recovery-backup-guard, feature/recovery-migration-rehearsal, lab/recovery-disable-reenable]
     paths: ['activation/**', '.github/workflows/joker-membership-recovery-tests.yml']
 permissions:
   contents: read

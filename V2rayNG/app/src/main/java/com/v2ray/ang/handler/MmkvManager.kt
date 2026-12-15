@@ -12,6 +12,7 @@ import com.tencent.mmkv.MMKV
 import com.tencent.mmkv.MMKVHandler
 import com.tencent.mmkv.MMKVLogLevel
 import com.tencent.mmkv.MMKVRecoverStrategic
+import com.v2ray.ang.joker.shield.BetaRoutingDefaults
 import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
 import com.v2ray.ang.AppConfig.PREF_IS_BOOTED
 import com.v2ray.ang.AppConfig.PREF_ROUTING_RULESET
@@ -36,23 +37,27 @@ internal class ProfileStorageException(message: String) : IllegalStateException(
 
 object MmkvManager {
 
+    private val betaRouting by lazy { BetaRoutingPreferences(settingsStorage) }
+
     /** Called on IO; one persisted credential makes lost-response redemption retries safe. */
-    fun getOrCreateMembershipToken(): String = synchronized(settingsStorage) {
-        settingsStorage.lock()
+    fun getOrCreateMembershipToken(): String = getOrCreateMembershipToken(settingsStorage)
+
+    internal fun getOrCreateMembershipToken(store: MMKV): String = synchronized(store) {
+        store.lock()
         try {
             val key = "JOKER_MEMBERSHIP_TOKEN_V1"
-            val stored = settingsStorage.decodeString(key)
+            val stored = store.decodeString(key)
             if (stored != null) {
                 check(Regex("[0-9a-f]{64}").matches(stored))
                 stored
             } else {
                 val bytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
                 val token = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
-                check(settingsStorage.encode(key, token))
+                check(store.encode(key, token))
                 token
             }
         } finally {
-            settingsStorage.unlock()
+            store.unlock()
         }
     }
 
@@ -200,6 +205,16 @@ object MmkvManager {
             logLevel,
             recoveryHandler
         )
+        if (BuildConfig.JOKER_FIVE_USER_ROUTING) {
+            betaRouting.initialize {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                BetaRoutingDefaults.isNewInstall(info.firstInstallTime, info.lastUpdateTime)
+            }
+        }
+    }
+
+    internal fun applyBetaRoutingBeforeTunnel(lockdownDisabled: Boolean) {
+        betaRouting.applyBeforeTunnel(lockdownDisabled)
     }
 
     private fun recoverFromStorageError(mmapID: String, error: String): MMKVRecoverStrategic {
@@ -988,7 +1003,7 @@ object MmkvManager {
      * @return The settings value.
      */
     fun decodeSettingsBool(key: String): Boolean {
-        return settingsStorage.decodeBool(key, false)
+        return decodeSettingsBool(key, false)
     }
 
     /**
