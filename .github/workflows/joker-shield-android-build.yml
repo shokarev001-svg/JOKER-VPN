@@ -373,7 +373,7 @@ jobs:
         if [ "$GITHUB_REF" = refs/heads/shield/beta-five-routing-emulator ]; then
           test "$ORG_GRADLE_PROJECT_jokerFiveUserRouting" = true
           timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.handler.BetaRoutingPreferencesTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-beta-routing.txt"
-          grep -F 'OK (2 tests)' "$RUNNER_TEMP/shield-beta-routing.txt"
+          grep -F 'OK (3 tests)' "$RUNNER_TEMP/shield-beta-routing.txt"
           if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-beta-routing.txt"; then exit 1; fi
           echo "Isolated Android MMKV routing preference checks passed"
           "$adb" shell am force-stop "$package"
@@ -592,7 +592,7 @@ jobs:
         "$adb" uninstall "$package.test"
         "$adb" uninstall "$package"
         if [ "$GITHUB_REF" = refs/heads/shield/beta-five-routing-emulator ]; then
-          echo '{"result":"PASS","scope":"android_emulator_routing_preferences_and_bound_service_stop","instrumentation_cases":9,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
+          echo '{"result":"PASS","scope":"android_emulator_routing_preferences_and_bound_service_stop","instrumentation_cases":10,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
         else
           echo '{"result":"PASS","scope":"android_emulator_bound_service_stop","instrumentation_cases":7,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
         fi
