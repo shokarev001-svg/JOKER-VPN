@@ -72,6 +72,9 @@ jobs:
           # One permanent app alongside both legacy debug installs: no user data is removed.
           text = text.replace(old, 'applicationId = "com.joker.vpn.app"', 1)
           version = 100000 + int(os.environ['GITHUB_RUN_NUMBER'])
+          # Fail closed before building if the official arm64 APK would not update the Dec 7 subscriber release.
+          if not 4_100_026 < 4_000_000 + version < 1_000_000_000:
+              raise SystemExit('Permanent APK versionCode must exceed the known subscriber version 4100026')
           assert 100000 < version < 1000000000
           text, count = re.subn(r'versionCode = \d+', f'versionCode = {version}', text, count=1)
           assert count == 1
