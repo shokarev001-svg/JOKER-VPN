@@ -21,4 +21,12 @@
     <string name="joker_membership_profile_unavailable">The VPN profile is not ready yet. Try again later.</string>
     <string name="joker_membership_profile_inactive">An active subscription is required to add a VPN profile.</string>
     <string name="joker_membership_profile_storage">Could not save the profile. Free some storage and try again.</string>
+    <string name="joker_recovery_create">Create recovery code</string>
+    <string name="joker_recovery_create_warning">Creating a new code invalidates the previous one, even if the response is lost. Save the new code securely.</string>
+    <string name="joker_recovery_save_warning">Save this one-use code outside the app in a secure place. Anyone with it can transfer your subscription. Do not send it to support.</string>
+    <string name="joker_recovery_hide">Hide code</string>
+    <string name="joker_recovery_input">Recovery code</string>
+    <string name="joker_recovery_restore">Restore subscription</string>
+    <string name="joker_recovery_transfer_warning">This transfers your subscription to this installation and revokes the previous access. Existing VPN sessions may remain connected temporarily.</string>
+    <string name="joker_recovery_unavailable">Recovery unavailable. Refresh subscription status before trying again.</string>
 </resources>

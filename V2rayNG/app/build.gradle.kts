@@ -29,6 +29,10 @@ android {
         require(supportEnabled == "false" || activationUrl.isNotEmpty())
         buildConfigField("boolean", "JOKER_SUPPORT_ENABLED", supportEnabled)
 
+        val selfRecovery = providers.gradleProperty("jokerSelfRecovery").orElse("false").get()
+        require(selfRecovery in listOf("true", "false"))
+        buildConfigField("boolean", "JOKER_SELF_RECOVERY", selfRecovery)
+
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
             abi {

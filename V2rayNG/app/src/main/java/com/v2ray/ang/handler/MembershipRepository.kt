@@ -22,19 +22,23 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 data class Membership(val status: String, val remainingDays: Int)
-enum class MembershipError { UNAVAILABLE, INVALID_KEY, USED_KEY, EXPIRED_KEY, NETWORK, PROFILE_UNAVAILABLE, NOT_ACTIVE, STORAGE }
+enum class MembershipError { UNAVAILABLE, INVALID_KEY, USED_KEY, EXPIRED_KEY, NETWORK, PROFILE_UNAVAILABLE, NOT_ACTIVE, STORAGE, RECOVERY_UNAVAILABLE }
 class MembershipException(val reason: MembershipError) : IOException(reason.name)
 
 interface MembershipSource {
     val configured: Boolean
     suspend fun fetch(key: String? = null): Membership
     suspend fun prepareProfile(name: String): Membership
+    val recoveryConfigured: Boolean get() = false
+    suspend fun issueRecoveryCode(): String = throw MembershipException(MembershipError.RECOVERY_UNAVAILABLE)
+    suspend fun recover(code: String): Membership = throw MembershipException(MembershipError.RECOVERY_UNAVAILABLE)
 }
 
 /** Owns the activation API, separate from subscriptions containing VPN profile lists. */
 class MembershipRepository : MembershipSource {
     private val base = BuildConfig.JOKER_ACTIVATION_URL.trimEnd('/')
     override val configured = base.startsWith("https://")
+    override val recoveryConfigured = configured && BuildConfig.JOKER_SELF_RECOVERY
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
         .callTimeout(20, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
@@ -42,6 +46,38 @@ class MembershipRepository : MembershipSource {
     override suspend fun fetch(key: String?): Membership = request(key, false, "")
 
     override suspend fun prepareProfile(name: String): Membership = request(null, true, name)
+
+    override suspend fun issueRecoveryCode(): String {
+        val code = recoveryRequest("/v1/recovery/issue", JSONObject()).optString("recovery_code")
+        if (!Regex("JOKER-R-[A-F0-9]{64}").matches(code)) throw MembershipException(MembershipError.NETWORK)
+        return code
+    }
+
+    override suspend fun recover(code: String): Membership {
+        if (!Regex("JOKER-R-[A-F0-9]{64}").matches(code)) throw MembershipException(MembershipError.RECOVERY_UNAVAILABLE)
+        val result = recoveryRequest("/v1/recovery/redeem", JSONObject().put("recovery_code", code))
+        if (result.optString("status") != "transferred") throw MembershipException(MembershipError.NETWORK)
+        return fetch()
+    }
+
+    private suspend fun recoveryRequest(path: String, payload: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        if (!recoveryConfigured) throw MembershipException(MembershipError.RECOVERY_UNAVAILABLE)
+        try {
+            val request = Request.Builder().url(base + path)
+                .header("Authorization", "Bearer ${MmkvManager.getOrCreateMembershipToken()}")
+                .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
+            val (successful, text) = awaitResponse(client.newCall(request))
+            if (!successful) throw MembershipException(MembershipError.RECOVERY_UNAVAILABLE)
+            JSONObject(text)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: MembershipException) {
+            throw error
+        } catch (_: Exception) {
+            // Recovery input/output is a bearer credential. Never log the body or exception.
+            throw MembershipException(MembershipError.NETWORK)
+        }
+    }
 
     private suspend fun request(key: String?, includeProfile: Boolean, profileName: String): Membership = withContext(Dispatchers.IO) {
         if (!configured) throw MembershipException(MembershipError.UNAVAILABLE)

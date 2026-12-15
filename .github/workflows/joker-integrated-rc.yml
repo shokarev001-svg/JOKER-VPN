@@ -2,7 +2,7 @@ name: JOKER integrated beta — unsigned preflight
 
 on:
   push:
-    branches: [beta/integrated-release-candidate, release/subscriber-upgrade-2.3.18]
+    branches: [beta/integrated-release-candidate, release/subscriber-upgrade-2.3.18, feature/subscriber-self-recovery]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/beta/integrated-release-candidate' || github.ref == 'refs/heads/release/subscriber-upgrade-2.3.18'
+    if: github.ref == 'refs/heads/beta/integrated-release-candidate' || github.ref == 'refs/heads/release/subscriber-upgrade-2.3.18' || github.ref == 'refs/heads/feature/subscriber-self-recovery'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -84,6 +84,7 @@ jobs:
         working-directory: V2rayNG
         env:
           JOKER_ACTIVATION_URL: https://195.133.20.123:8444
+          ORG_GRADLE_PROJECT_jokerSelfRecovery: ${{ github.ref == 'refs/heads/feature/subscriber-self-recovery' }}
         run: |
           python3 -m unittest discover -s ../activation -v
           chmod +x gradlew

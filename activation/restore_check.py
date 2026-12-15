@@ -43,6 +43,26 @@ def revocation_state(db):
     return dict(rows)
 
 
+def recovery_state(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='membership_recovery_codes'").fetchone():
+        return None
+    columns = {row[1] for row in db.execute("PRAGMA table_info(membership_recovery_codes)")}
+    if not {"code_hash", "owner"} <= columns:
+        raise ValueError("recovery schema invalid")
+    rows = db.execute("SELECT code_hash, owner FROM membership_recovery_codes").fetchall()
+    if any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+           for row in rows for value in row):
+        raise ValueError("invalid recovery records")
+    if len(dict(rows)) != len(rows) or len({owner for _, owner in rows}) != len(rows):
+        raise ValueError("duplicate recovery records")
+    if db.execute("""SELECT 1 FROM membership_recovery_codes c
+        LEFT JOIN members m ON c.owner=m.token_hash
+        LEFT JOIN revoked_tokens r ON c.owner=r.token_hash
+        WHERE m.token_hash IS NULL OR r.token_hash IS NOT NULL LIMIT 1""").fetchone():
+        raise ValueError("recovery owner invalid")
+    return dict(rows)
+
+
 def security_state(db):
     return (
         revocation_state(db),
@@ -53,6 +73,7 @@ def security_state(db):
         # Preserve the five-key beta issuance counter and request journal, if present.
         (tuple(db.execute("SELECT * FROM beta_issuance ORDER BY 1").fetchall())
          if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='beta_issuance'").fetchone() else None),
+        recovery_state(db),
     )
 
 
@@ -110,6 +131,7 @@ def verify_backup(path, reference=None):
                 # Production comparison always requires the newer revocation schema.
                 if dst.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='revoked_tokens'").fetchone():
                     revocation_state(dst)
+                    recovery_state(dst)
                 if reference is not None:
                     compare_reference(dst, reference)
                 # Use the live reconciler's read-only ledger parser on the disposable copy.
