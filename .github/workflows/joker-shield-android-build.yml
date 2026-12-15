@@ -5,6 +5,7 @@ on:
       - feature/joker-global-resilience-v1
       - shield/private-diagnostics-v2
       - shield/android-bound-service-stop-lab
+      - shield/beta-five-routing-emulator
       - shield/session-kill-switch-policy
       - shield/session-update-2.3.16
     paths:
@@ -15,7 +16,7 @@ permissions:
   contents: read
 jobs:
   debug-build:
-    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push') || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-bound-service-stop-lab' || github.ref == 'refs/heads/shield/session-kill-switch-policy'))
+    if: github.ref == 'refs/heads/feature/joker-global-resilience-v1' || (github.ref == 'refs/heads/shield/session-update-2.3.16' && github.event_name == 'push') || (github.event_name == 'push' && (github.ref == 'refs/heads/shield/private-diagnostics-v2' || github.ref == 'refs/heads/shield/android-bound-service-stop-lab' || github.ref == 'refs/heads/shield/beta-five-routing-emulator' || github.ref == 'refs/heads/shield/session-kill-switch-policy'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -107,7 +108,8 @@ jobs:
       env:
         JOKER_ACTIVATION_URL: ""
         JOKER_SUPPORT_ENABLED: "false"
-        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-bound-service-stop-lab' }}
+        SHIELD_EMULATOR: ${{ github.ref == 'refs/heads/shield/android-bound-service-stop-lab' || github.ref == 'refs/heads/shield/beta-five-routing-emulator' }}
+        ORG_GRADLE_PROJECT_jokerFiveUserRouting: ${{ github.ref == 'refs/heads/shield/beta-five-routing-emulator' }}
         SHIELD_SESSION_CHECK: ${{ github.ref == 'refs/heads/shield/session-kill-switch-policy' }}
       run: |
         set -eu
@@ -258,8 +260,10 @@ jobs:
         retention-days: 7
 
     - name: Run Android security and bound-service stop instrumentation
-      if: github.ref == 'refs/heads/shield/android-bound-service-stop-lab'
+      if: github.ref == 'refs/heads/shield/android-bound-service-stop-lab' || github.ref == 'refs/heads/shield/beta-five-routing-emulator'
       shell: bash
+      env:
+        ORG_GRADLE_PROJECT_jokerFiveUserRouting: ${{ github.ref == 'refs/heads/shield/beta-five-routing-emulator' }}
       run: |
         set -euo pipefail
         test -c /dev/kvm
@@ -366,6 +370,14 @@ jobs:
         "$adb" install -g "$signing_dir/app.apk"
         "$adb" install -g "$signing_dir/test.apk"
         rm -rf "$signing_dir"
+        if [ "$GITHUB_REF" = refs/heads/shield/beta-five-routing-emulator ]; then
+          test "$ORG_GRADLE_PROJECT_jokerFiveUserRouting" = true
+          timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.handler.BetaRoutingPreferencesTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-beta-routing.txt"
+          grep -F 'OK (2 tests)' "$RUNNER_TEMP/shield-beta-routing.txt"
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-beta-routing.txt"; then exit 1; fi
+          echo "Isolated Android MMKV routing preference checks passed"
+          "$adb" shell am force-stop "$package"
+        fi
         timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.ui.main.ShieldFreshInstallTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shield-instrumentation.txt"
         grep -F 'OK (1 test)' "$RUNNER_TEMP/shield-instrumentation.txt"
         if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/shield-instrumentation.txt"; then exit 1; fi
@@ -579,4 +591,8 @@ jobs:
         "$adb" shell cmd appops set "$package" ACTIVATE_VPN default
         "$adb" uninstall "$package.test"
         "$adb" uninstall "$package"
-        echo '{"result":"PASS","scope":"android_emulator_bound_service_stop","instrumentation_cases":7,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
+        if [ "$GITHUB_REF" = refs/heads/shield/beta-five-routing-emulator ]; then
+          echo '{"result":"PASS","scope":"android_emulator_routing_preferences_and_bound_service_stop","instrumentation_cases":9,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
+        else
+          echo '{"result":"PASS","scope":"android_emulator_bound_service_stop","instrumentation_cases":7,"api":35,"abi":"x86_64","physical_device_verified":false,"vpn_tunnel_verified":false}'
+        fi
