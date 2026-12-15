@@ -1,0 +1,146 @@
+name: Full Shield subscriber in-place upgrade — disposable emulator
+
+on:
+  push:
+    branches: [lab/full-subscriber-in-place-upgrade]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/lab/full-subscriber-in-place-upgrade'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run integrated security and signing regressions
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+          python3 activation/tracked_secret_gate.py
+          python3 -m unittest discover -s .github/signing -v
+          python3 -m compileall -q activation
+          bash -n activation/install_profile_update.sh
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+      - name: Build native TUN helper
+        run: |
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -R libs/. V2rayNG/app/libs/
+      - name: Fetch matching Xray library
+        run: |
+          TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
+          curl --fail --location --retry 3 \
+            "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar" \
+            --output V2rayNG/app/libs/libv2ray.aar
+          test -s V2rayNG/app/libs/libv2ray.aar
+      - name: Build old and new isolated packages
+        env:
+          JOKER_ACTIVATION_URL: ""
+          JOKER_SUPPORT_ENABLED: "false"
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/old" 6de77656ce75bb11ae84c5c66dae74f4fe2f443e
+          mkdir -p "$RUNNER_TEMP/old/V2rayNG/app/libs"
+          cp -a V2rayNG/app/libs/. "$RUNNER_TEMP/old/V2rayNG/app/libs/"
+          python3 - "$RUNNER_TEMP/old/V2rayNG" V2rayNG <<'PY'
+          from pathlib import Path
+          import sys
+          for root in sys.argv[1:]:
+              p = Path(root) / 'app/build.gradle.kts'
+              text = p.read_text()
+              old = 'applicationId = "com.joker.vpn"'
+              assert text.count(old) == 1
+              p.write_text(text.replace(old, 'applicationId = "com.joker.vpn.upgradelab"'))
+          PY
+          (cd "$RUNNER_TEMP/old/V2rayNG" && chmod +x gradlew && ./gradlew --no-daemon :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64)
+          (cd V2rayNG && chmod +x gradlew && ./gradlew --no-daemon :app:assemblePlaystoreDebug :app:assemblePlaystoreDebugAndroidTest -PABI_FILTERS=x86_64)
+          mapfile -t old < <(find "$RUNNER_TEMP/old/V2rayNG/app/build/outputs/apk/playstore/debug" -name '*.apk')
+          mapfile -t new < <(find V2rayNG/app/build/outputs/apk/playstore/debug -name '*.apk')
+          mapfile -t testapk < <(find V2rayNG/app/build/outputs/apk/androidTest/playstore/debug -name '*.apk')
+          test "${#old[@]}" -eq 1
+          test "${#new[@]}" -eq 1
+          test "${#testapk[@]}" -eq 1
+          umask 077
+          mkdir "$RUNNER_TEMP/upgrade-lab"
+          keytool -genkeypair -alias upgrade-lab -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Disposable Upgrade Lab" -storetype PKCS12 -keystore "$RUNNER_TEMP/upgrade-lab/key.p12" -storepass emulator-only -keypass emulator-only
+          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          for kind in old new testapk; do
+            declare -n apk="$kind"
+            "$signer" sign --ks "$RUNNER_TEMP/upgrade-lab/key.p12" --ks-key-alias upgrade-lab --ks-pass pass:emulator-only --key-pass pass:emulator-only --out "$RUNNER_TEMP/upgrade-lab/$kind.apk" "${apk[0]}"
+            "$signer" verify "$RUNNER_TEMP/upgrade-lab/$kind.apk"
+            unset -n apk
+          done
+          rm "$RUNNER_TEMP/upgrade-lab/key.p12"
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "upgrade-lab"
+          aapt = Path(os.environ["ANDROID_HOME"]) / "build-tools/37.0.0/aapt2"
+          versions = []
+          for kind in ("old", "new"):
+              text = subprocess.check_output([str(aapt), "dump", "badging", str(root / (kind+".apk"))], text=True)
+              match = re.search(r"package: name='com\.joker\.vpn\.upgradelab' versionCode='(\d+)'", text)
+              assert match, "Unexpected package"
+              versions.append(int(match[1]))
+          assert versions[1] > versions[0], "Not an upgrade"
+          print("Disposable package version order verified")
+          PY
+      - name: Install old APK and upgrade in place without clearing data
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/upgrade-android-home"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name upgrade_lab --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/upgrade_lab.avd" --force
+          export ANDROID_SERIAL=emulator-5554
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" start-server
+          "$ANDROID_HOME/emulator/emulator" -avd upgrade_lab -port 5554 -accel on -cores 2 -memory 2048 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data >"$RUNNER_TEMP/upgrade-emulator.log" 2>&1 &
+          pid=$!
+          trap 'timeout 10 "$adb" emu kill >/dev/null 2>&1 || true; kill "$pid" 2>/dev/null || true' EXIT
+          deadline=$((SECONDS+300))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            kill -0 "$pid"
+            if [ "$(timeout 5 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(timeout 5 "$adb" shell getprop sys.boot_completed | tr -d "\r")" = 1
+          "$adb" shell cmd connectivity airplane-mode enable
+          "$adb" shell svc wifi disable
+          "$adb" shell svc data disable
+          root="$RUNNER_TEMP/upgrade-lab"
+          "$adb" install -g "$root/old.apk"
+          "$adb" install -g "$root/testapk.apk"
+          run_probe() {
+            timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.handler.SubscriberInPlaceUpgradeTest -e upgradeStage "$1" com.joker.vpn.upgradelab.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/probe-$1.txt"
+            grep -F 'OK (1 test)' "$RUNNER_TEMP/probe-$1.txt"
+            if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/probe-$1.txt"; then exit 1; fi
+          }
+          run_probe seed
+          "$adb" shell am force-stop com.joker.vpn.upgradelab
+          "$adb" install -r "$root/new.apk"
+          run_probe verify
+          echo '{"result":"PASS","disposable_emulator_upgrade_verified":true,"membership_token_preserved":true,"production_signature_verified":false,"live_subscription_verified":false}'
