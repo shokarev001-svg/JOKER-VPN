@@ -21,4 +21,12 @@
     <string name="joker_membership_profile_unavailable">Профиль VPN пока недоступен. Повторите попытку позже.</string>
     <string name="joker_membership_profile_inactive">Для добавления профиля нужна активная подписка.</string>
     <string name="joker_membership_profile_storage">Не удалось сохранить профиль. Освободите память и повторите попытку.</string>
+    <string name="joker_recovery_create">Создать код восстановления</string>
+    <string name="joker_recovery_create_warning">Создание нового кода аннулирует предыдущий, даже если ответ сервера потеряется. Сохраните новый код в надёжном месте.</string>
+    <string name="joker_recovery_save_warning">Сохраните одноразовый код в надёжном месте вне приложения. Любой, кто получит его, сможет перенести подписку. Не отправляйте код в поддержку.</string>
+    <string name="joker_recovery_hide">Скрыть код</string>
+    <string name="joker_recovery_input">Код восстановления</string>
+    <string name="joker_recovery_restore">Восстановить подписку</string>
+    <string name="joker_recovery_transfer_warning">Подписка будет перенесена в эту установку, а прежний доступ аннулирован. Действующие VPN-соединения могут временно сохраняться.</string>
+    <string name="joker_recovery_unavailable">Восстановление недоступно. Обновите статус подписки перед повторной попыткой.</string>
 </resources>
