@@ -13,8 +13,8 @@ android {
         applicationId = "com.joker.vpn"
         minSdk = 24
         targetSdk = 37
-        versionCode = 756
-        versionName = "2.3.16"
+        versionCode = 758
+        versionName = "2.3.18"
 
         val fiveUserRouting = providers.gradleProperty("jokerFiveUserRouting").orElse("false").get()
         require(fiveUserRouting in listOf("true", "false"))
