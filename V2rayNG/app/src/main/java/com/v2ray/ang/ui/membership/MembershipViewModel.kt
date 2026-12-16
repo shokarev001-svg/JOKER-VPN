@@ -29,6 +29,7 @@ data class MembershipUiState(
 
 sealed interface MembershipAction {
     data object Refresh : MembershipAction
+    data class RefreshProfile(val name: String) : MembershipAction
     data class Redeem(val key: String, val profileName: String? = null) : MembershipAction
     data class PrepareProfile(val name: String) : MembershipAction
     data object IssueRecovery : MembershipAction
@@ -66,7 +67,7 @@ class MembershipController(private val source: MembershipSource, private val sco
             return
         }
         val redemption = action as? MembershipAction.Redeem
-        val profileName = redemption?.profileName
+        val profileName = redemption?.profileName ?: (action as? MembershipAction.RefreshProfile)?.name
         if (profileName != null && (profileName.isBlank() || profileName.length > 100)) {
             mutableState.value = state.value.copy(error = MembershipError.PROFILE_UNAVAILABLE, profileSaved = false)
             return
@@ -81,9 +82,10 @@ class MembershipController(private val source: MembershipSource, private val sco
         scope.launch {
             try {
                 val membership = if (action is MembershipAction.PrepareProfile) source.prepareProfile(action.name) else source.fetch(key)
-                if (redemption != null && profileName != null && membership.status == "active") {
-                    // Redemption and profile retrieval are separate requests. A profile failure
-                    // must not conceal a successful redemption or require another voucher.
+                if (profileName != null && membership.status == "active") {
+                    // Refresh the complete authenticated profile, not only the remaining days.
+                    // If retrieval fails, preserve the confirmed entitlement and existing profile.
+                    // Neither refresh nor retry requires another voucher.
                     try {
                         val prepared = source.prepareProfile(profileName)
                         mutableState.value = MembershipUiState(true, membership = prepared,
