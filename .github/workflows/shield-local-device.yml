@@ -141,9 +141,20 @@ jobs:
           done
           test "$booted" = true || { echo "Emulator cold boot deadline exceeded"; exit 1; }
           echo "Emulator boot completed"
-          "$adb" shell cmd connectivity airplane-mode enable
-          "$adb" shell svc wifi disable
-          "$adb" shell svc data disable
+          # sys.boot_completed can precede telephony and package services.
+          ready=false
+          for i in $(seq 1 60); do
+            if "$adb" shell cmd connectivity airplane-mode enable &&
+               "$adb" shell svc wifi disable &&
+               "$adb" shell svc data disable &&
+               "$adb" shell settings get global airplane_mode_on | tr -d '\r' | grep -qx 1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+          echo "Telephony ready and device offline"
           "$adb" shell input keyevent 82
           "$adb" shell wm size 1080x2400
           "$adb" shell wm density 280
@@ -199,6 +210,9 @@ jobs:
           test "$package" = com.joker.vpn.shieldtest.emulator
           test "$("$adb" shell getprop ro.kernel.qemu | tr -d "\r")" = 1
           "$adb" shell cmd appops set "$package" ACTIVATE_VPN allow
+          "$adb" shell am start -W -n "$package/com.v2ray.ang.ui.main.MainActivity"
+          sleep 4
+          "$adb" shell am force-stop "$package"
           failed=0
           for test in ShieldNativeCandidateTest ShieldServicePreflightTest ShieldServicePreflightTest ShieldDuplicateStartTest ShieldNativeServiceCycleTest ShieldInvalidProfileRecoveryTest ShieldBoundServiceStopTest; do
             "$adb" shell am force-stop "$package"
