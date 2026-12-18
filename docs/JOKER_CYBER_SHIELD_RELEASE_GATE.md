@@ -1,0 +1,18 @@
+# JOKER CYBER SHIELD — release gate
+
+Status: proposed, not deployed. This checklist does not establish that the current APK or production server is secure. No production changes during the active 24-hour test. The public client is GPLv3; security must not rely on code secrecy or restrict lawful modification.
+
+## Threats and evidence required
+- Release supply chain: preserve official signing identity, isolate signing from builds, restrict signing secrets and verify certificate, artifact digest and in-place updates. Review [PR 19](https://github.com/shokarev001-svg/JOKER-VPN/pull/19); confirm protected signing environment and CI before distribution.
+- Accounts and API: verify authorization per account and resource, expiry and revocation, replay protection, bounded input and request rates, HTTPS certificate validation and no secrets in logs. Review [PR 23](https://github.com/shokarev001-svg/JOKER-VPN/pull/23) for revocation and [PR 28](https://github.com/shokarev001-svg/JOKER-VPN/pull/28) for local admin rate limiting; neither establishes complete API security.
+- Admin and hosting: require administrator MFA where supported, least privilege, restricted SSH with key authentication, firewall policy, patched dependencies and a tested recovery path. Review existing settings in an authorized staging environment before changes. Avoid lockout of the operator.
+- Client and privacy: confirm per-install secret storage with Android Keystore where appropriate, no embedded production secrets, correct TLS trust, safe exported Android components, controlled logs, and actual IPv4/IPv6/DNS behavior. Test official and modified builds using disposable staging accounts. Do not equate obfuscation or local integrity checks with server-side authorization.
+- Data and recovery: review [PR 25](https://github.com/shokarev001-svg/JOKER-VPN/pull/25), [PR 26](https://github.com/shokarev001-svg/JOKER-VPN/pull/26), [PR 27](https://github.com/shokarev001-svg/JOKER-VPN/pull/27) and [PR 24](https://github.com/shokarev001-svg/JOKER-VPN/pull/24) for backup/checkpoint/restore proposals. Verify a restore with dummy data and revocation continuity, protect backup keys separately, and document rollback.
+- Availability: validate rate limits and resource bounds with controlled staging load, not third-party targets or production disruption. Provider DDoS mitigation and capacity are separate checks.
+- Dependencies and source: audit direct/transitive Android and server dependencies, CI action pins, and Git history for exposed credentials; rotate confirmed exposed secrets under a separate approved operational change. Keep required source and license notices available.
+- AI CORE: advisory only until quality and privacy are validated. Never allow an anomaly score alone to revoke an account or alter production configuration.
+
+## Required release evidence
+For each check, record the exact revision/artifact, test environment, test result, and owner. No credentials, real user traffic contents or personal identifiers in reports. Mark untested items UNKNOWN, not PASS. Resolve critical/high exploitable findings before expanding the beta; document and review residual lower-risk issues. Require a reviewed Android build, physical-device smoke tests and authorized staging API/server tests. Existing security PRs are references, not proof of merge or deployment. Keep a working signed rollback build and a recovery plan. Do not distribute to 20–50 testers until required gates are satisfied.
+
+This document is a planning/checklist change only. It does not activate any protection, run scans, merge other PRs or change subscriber accounts.
