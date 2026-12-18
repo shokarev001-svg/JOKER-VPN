@@ -32,7 +32,8 @@ object ShieldCoordinator {
     internal fun decideWithDiagnosis(
         input: Input,
         diagnostic: AdaptiveEvidence.Input,
-        configurationGeneration: Long
+        configurationGeneration: Long,
+        localTimeoutsConfirmed: Boolean = false
     ): Decision {
         val base = decide(input)
         fun hold(action: Action) = Decision(action, failures = input.failures)
@@ -51,6 +52,28 @@ object ShieldCoordinator {
             AdaptiveEvidence.State.AUTH_FAILURE -> hold(Action.HOLD_UNSAFE)
             AdaptiveEvidence.State.HEALTHY_LOCAL ->
                 if (base.action == Action.PROTECTED) base else hold(Action.RECHECK)
+            AdaptiveEvidence.State.PATH_DISAGREEMENT,
+            AdaptiveEvidence.State.INSUFFICIENT_EVIDENCE -> {
+                // A local failure need not be a global outage. Permit only the first
+                // candidate test, with current evidence and the normal signed gate.
+                val last = diagnostic.localObservedAtMs ?: return hold(Action.RECHECK)
+                val safety = input.safety
+                val current = input.nodes.singleOrNull { it.id == input.currentId }
+                    ?: return hold(Action.RECHECK)
+                if (diagnostic.local != AdaptiveEvidence.Health.UNREACHABLE ||
+                    safety.tunnel != TrafficSafetyPolicy.Evidence.UNKNOWN ||
+                    current.health != NodeSelectionPolicy.Health.FAILED ||
+                    current.observedAtMs != last || input.failures != 0 ||
+                    base.action != Action.VERIFY_CANDIDATE ||
+                    base.nodeId == null || base.nodeId == input.currentId ||
+                    safety.sessionGeneration != safety.evidenceGeneration ||
+                    safety.networkGeneration != safety.evidenceNetworkGeneration ||
+                    safety.observedAtMs !in 0L..safety.nowMs ||
+                    safety.nowMs - safety.observedAtMs > 30_000L ||
+                    input.evidenceNodeId != current.id || safety.observedAtMs != last ||
+                    !localTimeoutsConfirmed
+                ) hold(Action.RECHECK) else base
+            }
             AdaptiveEvidence.State.CORROBORATED_UNREACHABLE -> when (base.action) {
                 Action.VERIFY_CANDIDATE ->
                     if (base.nodeId != null && base.nodeId != input.currentId) base else hold(Action.RECHECK)

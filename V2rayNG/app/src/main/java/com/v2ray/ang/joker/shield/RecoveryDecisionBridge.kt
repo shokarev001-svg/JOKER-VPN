@@ -6,6 +6,7 @@ package com.v2ray.ang.joker.shield
  * authenticated by the caller. No I/O, native execution or route changes.
  */
 internal class RecoveryDecisionBridge {
+    private val local = LocalProbeWindow()
     private val admission = SignedRecoveryAdmission()
     private val results = CandidateVerificationResultGate()
     private var activeTrial: CandidateVerificationResultGate.Trial? = null
@@ -14,6 +15,16 @@ internal class RecoveryDecisionBridge {
 
     class Verification internal constructor(val trial: CandidateVerificationResultGate.Trial, val profile: ByteArray)
     private var pending: RecoveryAttemptGate.Ticket? = null
+
+    @Synchronized fun beginLocalProbe(context: RecoveryAttemptGate.Context): LocalProbeWindow.Probe? {
+        if (pending != null || activeTrial != null) return null
+        return local.begin(context)
+    }
+
+    @Synchronized fun finishLocalProbe(
+        probe: LocalProbeWindow.Probe, context: RecoveryAttemptGate.Context,
+        timeoutAtMs: Long?, verifiedControlAtMs: Long?
+    ): Boolean = local.finish(probe, context, timeoutAtMs, verifiedControlAtMs)
 
     private fun decision(
         input: ShieldCoordinator.Input, diagnosis: AdaptiveEvidence.Input,
@@ -28,7 +39,8 @@ internal class RecoveryDecisionBridge {
             !s.configurationValid || input.nodes.any { it.id !in context.authorizedNodes })
             return null
         return try {
-            ShieldCoordinator.decideWithDiagnosis(input, diagnosis, context.configuration)
+            ShieldCoordinator.decideWithDiagnosis(input, diagnosis, context.configuration,
+                local.confirms(context, diagnosis.localObservedAtMs))
                 .takeIf { it.action == ShieldCoordinator.Action.VERIFY_CANDIDATE }
         } catch (_: IllegalArgumentException) { null }
     }
@@ -39,7 +51,13 @@ internal class RecoveryDecisionBridge {
         scope: String, trustedNow: Long, profile: ByteArray
     ): RecoveryAttemptGate.Ticket? {
         if (pending != null || activeTrial != null) return null
-        val d = decision(input, diagnosis, context) ?: return null
+        val d = decision(input, diagnosis, context) ?: run {
+            local.retainFirstOnly(context, diagnosis)
+            return null
+        }
+        val candidate = d.nodeId ?: return null
+        // Two names for identical signed bytes cannot provide a reserve.
+        if (roster.nodes()[context.activeNode] == roster.nodes()[candidate]) return null
         return admission.issue(d, context, roster, scope, trustedNow, profile)
             .also { pending = it }
     }
@@ -52,6 +70,8 @@ internal class RecoveryDecisionBridge {
         if (pending !== ticket) return null
         pending = null
         val d = decision(input, diagnosis, context)
+        // Consume this window even if the trial is rejected or cancelled.
+        local.clear()
         if (d == null || d.nodeId != ticket.candidate ||
             d.delayMs > ticket.notBeforeMs - ticket.issuedAtMs ||
             d.failures != ticket.failures) {
@@ -109,6 +129,7 @@ internal class RecoveryDecisionBridge {
     }
 
     @Synchronized fun cancel() {
+        local.clear()
         pending = null
         activeTrial = null
         activeRoster = null
@@ -167,4 +188,93 @@ internal class CandidateVerificationResultGate {
     }
 
     @Synchronized fun cancel() { active = null }
+}
+
+
+/**
+ * A single owner serializes local measurements with admission. The device must
+ * bind both requests to the same underlying network. A verified control is an
+ * independent authenticated response, never an open port or an HTTP redirect.
+ * All timestamps here are elapsed milliseconds. No credentials are retained.
+ */
+internal class LocalProbeWindow {
+    class Probe internal constructor(internal val start: RecoveryAttemptGate.Context)
+    private class Timeout(val probe: Probe, val failed: Long, val control: Long)
+    private var running: Probe? = null
+    private var first: Timeout? = null
+    private var second: Timeout? = null
+
+    private fun valid(c: RecoveryAttemptGate.Context) =
+        c.wantsVpn && c.networkAvailable && c.lockdown && c.nowMs >= 0 &&
+            c.session >= 0 && c.network >= 0 && c.configuration > 0 &&
+            c.authorizedNodes.size in 2..32 && c.activeNode in c.authorizedNodes && c.nowMs < c.expiresAtMs
+
+    private fun matches(p: Probe, c: RecoveryAttemptGate.Context): Boolean {
+        val a = p.start
+        return valid(c) && a.session == c.session && a.network == c.network &&
+            a.configuration == c.configuration && a.activeNode == c.activeNode &&
+            a.authorizedNodes == c.authorizedNodes && a.nowMs <= c.nowMs &&
+            c.nowMs < a.expiresAtMs
+    }
+
+    fun clear() {
+        running = null
+        first = null
+        second = null
+    }
+
+    fun begin(c: RecoveryAttemptGate.Context): Probe? {
+        if (running != null || !valid(c)) {
+            clear()
+            return null
+        }
+        val last = second ?: first
+        if (last != null && (!matches(last.probe, c) || c.nowMs < last.control)) clear()
+        return Probe(c.copy(authorizedNodes = c.authorizedNodes.toSet())).also { running = it }
+    }
+
+    // Every non-timeout, including an authentication error, breaks the sequence.
+    // The owner must cancel recovery on stop, handover or authentication loss.
+    fun finish(p: Probe, c: RecoveryAttemptGate.Context, timeoutAtMs: Long?,
+               verifiedControlAtMs: Long?): Boolean {
+        if (running !== p) return false
+        running = null
+        if (!matches(p, c) || timeoutAtMs == null || verifiedControlAtMs == null ||
+            timeoutAtMs !in p.start.nowMs..c.nowMs ||
+            verifiedControlAtMs !in timeoutAtMs..c.nowMs ||
+            verifiedControlAtMs - timeoutAtMs > 5_000L ||
+            c.nowMs - timeoutAtMs > 30_000L) {
+            clear()
+            return false
+        }
+        val last = second ?: first
+        val next = Timeout(p, timeoutAtMs, verifiedControlAtMs)
+        if (last == null || timeoutAtMs - last.control < 1_000L ||
+            c.nowMs - last.failed > 30_000L || !matches(last.probe, c)) {
+            first = next
+            second = null
+            return false
+        }
+        first = last
+        second = next
+        return true
+    }
+
+    // The coordinator can be queried after the first timeout. A denial must
+    // preserve that first sample only while its exact diagnosis remains current.
+    fun retainFirstOnly(c: RecoveryAttemptGate.Context, diagnosis: AdaptiveEvidence.Input) {
+        val a = first
+        if (a == null || second != null || !matches(a.probe, c) ||
+            diagnosis.local != AdaptiveEvidence.Health.UNREACHABLE ||
+            diagnosis.node != c.activeNode || diagnosis.configuration != c.configuration ||
+            diagnosis.localObservedAtMs != a.failed || diagnosis.nowMs != c.nowMs ||
+            !diagnosis.wantsVpn || !diagnosis.networkAvailable) clear()
+    }
+
+    fun confirms(c: RecoveryAttemptGate.Context, failedAtMs: Long?): Boolean {
+        val a = first ?: return false
+        val b = second ?: return false
+        return running == null && matches(a.probe, c) && matches(b.probe, c) &&
+            c.nowMs >= b.control && c.nowMs - a.failed <= 30_000L && b.failed == failedAtMs
+    }
 }
