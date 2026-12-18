@@ -200,11 +200,25 @@ jobs:
           test "$("$adb" shell getprop ro.kernel.qemu | tr -d "\r")" = 1
           "$adb" shell cmd appops set "$package" ACTIVATE_VPN allow
           failed=0
-          for test in ShieldNativeCandidateTest ShieldServicePreflightTest ShieldDuplicateStartTest ShieldNativeServiceCycleTest ShieldInvalidProfileRecoveryTest ShieldBoundServiceStopTest; do
+          for test in ShieldNativeCandidateTest ShieldServicePreflightTest ShieldServicePreflightTest ShieldDuplicateStartTest ShieldNativeServiceCycleTest ShieldInvalidProfileRecoveryTest ShieldBoundServiceStopTest; do
             "$adb" shell am force-stop "$package"
+            if [ "$test" = ShieldServicePreflightTest ]; then
+              "$adb" logcat -c
+            fi
             file="$RUNNER_TEMP/$test.txt"
             echo "Testing $test"
             timeout 150 "$adb" shell am instrument -w -r -e class "com.v2ray.ang.joker.shield.$test" "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$file" || failed=1
+            if [ "$test" = ShieldServicePreflightTest ]; then
+              sleep 3
+              log="$RUNNER_TEMP/empty-service.txt"
+              "$adb" logcat -d -s "$package:V" | grep -E 'StartCore-VPN: (Service created|Service command received|Selected profile unavailable|Service destroyed)|StartCore-Manager: Core started successfully' | tee "$log" || true
+              for marker in 'Service created' 'Service command received' 'Selected profile unavailable' 'Service destroyed'; do
+                count=$(grep -cF "$marker" "$log" || true)
+                echo "$marker count=$count"
+                if [ "$count" != 1 ]; then failed=1; fi
+              done
+              if grep -Fq 'Core started successfully' "$log"; then failed=1; fi
+            fi
             grep -F 'OK (1 test)' "$file" || failed=1
             if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$file"; then failed=1; fi
           done
