@@ -1,0 +1,51 @@
+name: Shield Android local path verification
+on:
+  push:
+    branches: [lab/shield-local-android]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+      - name: Build native TUN helper
+        run: |
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -R libs/. V2rayNG/app/libs/
+      - name: Fetch matching Xray library
+        run: |
+          test "$(git -C AndroidLibXrayLite rev-parse HEAD)" = "$(git ls-tree HEAD AndroidLibXrayLite | awk '{print $3}')"
+          TAG=$(git -C AndroidLibXrayLite describe --tags --exact-match)
+          curl --fail --location --retry 3 \
+            "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar" \
+            --output V2rayNG/app/libs/libv2ray.aar
+          echo 'e56ec3b06485fe7b37af26948673951edf719c50d6bbc618b8539045952adde4  V2rayNG/app/libs/libv2ray.aar' | sha256sum --check
+      - name: Verify local path and compile the Android client
+        working-directory: V2rayNG
+        run: |
+          set -eu
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.joker.shield.LocalProbeWindowTest :app:compilePlaystoreDebugKotlin -PABI_FILTERS=arm64-v8a
+      - name: Run Android unit suite
+        working-directory: V2rayNG
+        run: ./gradlew --no-daemon :app:testPlaystoreDebugUnitTest -PABI_FILTERS=arm64-v8a
