@@ -112,6 +112,13 @@ class NetworkMonitor(
         }
     }
 
+    /** A lost and reacquired Network must not validate the previous probe. */
+    internal fun probeSnapshot(): Pair<Network, Long>? =
+        if (registered) upstream.snapshot() else null
+
+    internal fun isProbeCurrent(snapshot: Pair<Network, Long>): Boolean =
+        registered && upstream.isCurrent(snapshot.first, snapshot.second)
+
     private fun scheduleHandover(network: Network) {
         val ticket = upstream.ticket(network) ?: return
         LogUtil.i(AppConfig.TAG, "NetworkMonitor: Upstream is now $network")

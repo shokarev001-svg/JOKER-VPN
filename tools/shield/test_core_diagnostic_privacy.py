@@ -291,5 +291,31 @@ class BoundedHandoverRetryTests(unittest.TestCase):
                       "descriptor.fileDescriptor.valid()", "runningProfileGuid != null"):
             self.assertIn(token, callback)
 
+class SubscriberPathTests(unittest.TestCase):
+    def test_only_running_membership_after_failure(self):
+        src = SOURCE.read_text(encoding="utf-8")
+        measure = src.split("private fun measureV2rayDelay(", 1)[1].split("private fun observeShield(", 1)[0]
+        self.assertLess(measure.index("MSG_MEASURE_DELAY_RESULT"), measure.index("observeSubscriberPath("))
+        for token in ("service is CoreVpnService && time < 0", "runningProfileGuid == MmkvManager.MEMBERSHIP_PROFILE_GUID",
+                      "monitor.isProbeCurrent(network)", "currentConfig === profile", "lifecycleEpoch.isCurrent(session)",
+                      "profile.serverPort == \"443\"", "connectionTestScope.launch diagnostic@",
+                      "path != LocalProbeWindow.Observation.STALE && current()"):
+            self.assertIn(token, measure)
+        self.assertNotIn("decodeServerConfig", measure)
+        self.assertNotIn("reloadCore(", measure)
+
+    def test_no_http_or_credentials_on_control(self):
+        vpn = (SOURCE.parent.parent / "service" / "CoreVpnService.kt").read_text(encoding="utf-8")
+        probe = vpn.split("internal suspend fun observeSubscriberPath", 1)[1].split("override fun vpnProtect", 1)[0]
+        for token in ("!protect(socket)", "network.bindSocket(socket)", "continuation.invokeOnCancellation",
+                      "withTimeoutOrNull(4500L)", 'endpointIdentificationAlgorithm = "HTTPS"',
+                      "tls.startHandshake()", "catch (_: SocketTimeoutException)", "java.net.Proxy.NO_PROXY"):
+            self.assertIn(token, probe)
+        self.assertLess(probe.index("!protect(socket)"), probe.index("network.bindSocket(socket)"))
+        self.assertLess(probe.index("network.bindSocket(socket)"), probe.index("attempt(socket)"))
+        for token in ("MembershipToken", "outputStream", "getByName(", "getOutputStream", "password",
+                      "Authorization", "trustAll", "issue(", "beginVerification(", "e.message"):
+            self.assertNotIn(token, probe)
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 package com.v2ray.ang.joker.shield
 
-fun main() {
+suspend fun main() {
     val pass = TrafficSafetyPolicy.Evidence.PASS
     val safe = TrafficSafetyPolicy.Input(true, true, true, 1, 1, true,
         pass, pass, pass, pass, 1000, 1000, networkGeneration = 7, evidenceNetworkGeneration = 7)
@@ -174,6 +174,119 @@ fun main() {
     fun bridgeTicket() = checkNotNull(bridge.issue(recovery, down, ctx, roster, "lab", 1000, synthetic))
     val currentRecovery = recovery.copy(safety = safe.copy(nowMs = 2000))
     val currentDown = down.copy(nowMs = 2000)
+    run {
+        val window = LocalProbeWindow()
+        fun at(ms: Long) = ctx.copy(nowMs = ms)
+        fun round(start: Long, failed: Long?, control: Long?, end: Long): Boolean {
+            val p = checkNotNull(window.begin(at(start)))
+            return window.finish(p, at(end), failed, control)
+        }
+        fun pair() {
+            window.clear()
+            assertion(!round(0, 1000, 1100, 1200))
+            assertion(round(2000, 9000, 9200, 9500))
+        }
+        pair()
+        val now = at(10000)
+        assertion(window.confirms(now, 9000))
+        assertion(!window.confirms(now, 8999))
+        assertion(window.confirms(at(31000), 9000))
+        assertion(!window.confirms(at(31001), 9000))
+        assertion(!window.confirms(at(9199), 9000))
+        for (c in listOf(now.copy(session = 2), now.copy(network = 8),
+            now.copy(configuration = 10), now.copy(activeNode = "b"),
+            now.copy(authorizedNodes = setOf("a", "c")), now.copy(wantsVpn = false),
+            now.copy(lockdown = false), now.copy(networkAvailable = false),
+            now.copy(expiresAtMs = 10000))) assertion(!window.confirms(c, 9000))
+        val old = checkNotNull(window.begin(now))
+        window.clear()
+        val freshProbe = checkNotNull(window.begin(now))
+        assertion(!window.finish(old, at(11000), 10500, 11000))
+        assertion(!window.finish(freshProbe, at(11000), 10500, 11000))
+        assertion(!window.finish(freshProbe, at(13000), 12500, 13000))
+        assertion(!window.confirms(at(13000), 12500))
+        assertion(!round(12000, 13000, null, 13000))
+        assertion(!round(14000, 15000, 15001, 16000))
+        assertion(!round(17000, null, null, 18000))
+        assertion(!round(19000, 20000, 20001, 21000))
+        assertion(!round(22000, 23000, 28001, 29000))
+        assertion(!round(30000, 31000, 36000, 36000))
+        assertion(!round(36000, 36999, 37000, 37000))
+        assertion(round(37000, 38000, 38001, 39000))
+        assertion(!round(40000, 39999, 40000, 41000))
+        assertion(!round(42000, 43000, 42999, 44000))
+        assertion(!round(45000, 46000, 47001, 47000))
+        val interrupted = checkNotNull(window.begin(now))
+        assertion(!window.finish(interrupted, at(12500).copy(network = 8), 11000, 12000))
+        assertion(!round(13000, 14000, 14100, 15000))
+        val busy = checkNotNull(window.begin(at(16000)))
+        assertion(window.begin(at(16001)) == null)
+        assertion(!window.finish(busy, at(18000), 17000, 18000))
+        assertion(!window.confirms(at(18000), 17000))
+
+        val local = recovery.copy(
+            safety = safe.copy(nowMs = 10000, observedAtMs = 9000, tunnel = TrafficSafetyPolicy.Evidence.UNKNOWN),
+            nodes = listOf(good.copy(health = NodeSelectionPolicy.Health.FAILED, observedAtMs = 9000), candidate))
+        val missing = down.copy(nowMs = 10000, localObservedAtMs = 9000, observations = emptyList())
+        val remoteOk = missing.copy(observations = down.observations.map { it.copy(health = verified) })
+        fun recordPair() {
+            val firstProbe = checkNotNull(bridge.beginLocalProbe(at(0)))
+            assertion(!bridge.finishLocalProbe(firstProbe, at(1200), 1000, 1100))
+            val single = missing.copy(nowMs = 1200, localObservedAtMs = 1000)
+            val oneTimeout = recovery.copy(safety = local.safety.copy(nowMs = 1200, observedAtMs = 1000))
+            assertion(bridge.issue(oneTimeout, single, at(1200), roster, "lab", 1000, synthetic) == null)
+            val secondProbe = checkNotNull(bridge.beginLocalProbe(at(2000)))
+            assertion(bridge.finishLocalProbe(secondProbe, at(9500), 9000, 9200))
+        }
+        fun localTicket() = bridge.issue(local, missing, now, roster, "lab", 1000, synthetic)
+        assertion(localTicket() == null)
+        recordPair()
+        bridge.cancel()
+        assertion(localTicket() == null)
+        recordPair()
+        val auth = missing.copy(local = AdaptiveEvidence.Health.AUTH_REJECTED)
+        assertion(bridge.issue(local, auth, now, roster, "lab", 1000, synthetic) == null)
+        assertion(localTicket() == null)
+        recordPair()
+        for (invalid in listOf(local.copy(failures = 1), local.copy(evidenceNodeId = "b"),
+            local.copy(safety = local.safety.copy(tunnel = pass)),
+            local.copy(safety = local.safety.copy(observedAtMs = 8999)),
+            local.copy(safety = local.safety.copy(ipv6 = TrafficSafetyPolicy.Evidence.FAIL))))
+        {
+            assertion(bridge.issue(invalid, missing, now, roster, "lab", 1000, synthetic) == null)
+            recordPair()
+        }
+        val conflict = missing.copy(observations = listOf(down.observations[0], remoteOk.observations[1]))
+        assertion(bridge.issue(local, conflict, now, roster, "lab", 1000, synthetic) == null)
+        recordPair()
+        assertion(bridge.issue(local, missing, now, roster, "lab", 1000, byteArrayOf(0)) == null)
+        val duplicate = raw.toString(Charsets.US_ASCII).replace("0".repeat(64), digest)
+            .toByteArray(Charsets.US_ASCII)
+        val duplicateSignature = java.security.Signature.getInstance("SHA256withRSA").apply {
+            initSign(keys.private)
+            update(SignedConfigVerifier.signingBytes(9, 990, 1060, duplicate))
+        }.sign()
+        val alias = SignedReserveRoster.verify(keys.public as java.security.interfaces.RSAPublicKey,
+            9, 1000, "lab", ConfigEnvelopeRecord(9, 990, 1060, duplicate, duplicateSignature))
+        assertion(bridge.issue(local, missing, now, alias, "lab", 1000, synthetic) == null)
+        val later = at(11000)
+        val pendingLocal = checkNotNull(localTicket())
+        val trialInput = local.copy(safety = local.safety.copy(nowMs = 11000))
+        assertion(bridge.beginLocalProbe(now) == null)
+        assertion(bridge.beginVerification(pendingLocal, trialInput, auth.copy(nowMs = 11000), later,
+            roster, "lab", 1001, synthetic) == null)
+        assertion(localTicket() == null)
+        recordPair()
+        val permitted = checkNotNull(bridge.issue(local, remoteOk, now, roster, "lab", 1000, synthetic))
+        val test = checkNotNull(bridge.beginVerification(permitted, trialInput, remoteOk.copy(nowMs = 11000),
+            later, roster, "lab", 1001, synthetic))
+        test.profile.fill(0)
+        assertion(bridge.completeVerification(test.trial, later, "b", 11000,
+            CandidateVerificationResultGate.Outcome.NO_RESPONSE, roster, "lab", 1001, synthetic)
+            == CandidateVerificationResultGate.Result.REJECTED)
+        assertion(localTicket() == null)
+        bridge.cancel()
+    }
     val reversedBridge = bridgeTicket()
     assertion(bridge.beginVerification(reversedBridge, currentRecovery, currentDown, due, roster, "lab", 999, synthetic) == null)
     assertion(bridge.beginVerification(reversedBridge, currentRecovery, currentDown, due, roster, "lab", 1001, synthetic) == null)
@@ -304,6 +417,70 @@ fun main() {
         go.countDown()
         pool.shutdownNow()
         check(pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS))
+    }
+    // Fake elapsed time and transport. No network, Android or sleeps in these checks.
+    run {
+        val timeout = LocalProbeWindow.Connection.TIMEOUT
+        val open = LocalProbeWindow.Connection.OPEN
+        val error = LocalProbeWindow.Connection.ERROR
+        val stale = LocalProbeWindow.Observation.STALE
+        suspend fun sample(
+            firstResult: LocalProbeWindow.Connection = timeout,
+            secondResult: LocalProbeWindow.Connection = timeout,
+            badControl: Int = 0, invalidateAt: Int = 0, gap: Long = 1000,
+            verifyMs: Long = 200, secondMs: Long = 3000,
+            expectedConnects: Int = 2, expectedControls: Int = 2
+        ): LocalProbeWindow.Observation {
+            var elapsed = 0L
+            var connects = 0
+            var controls = 0
+            var valid = true
+            val observed = LocalProbeWindow.observe(
+                current = { valid }, elapsed = { elapsed },
+                connect = {
+                    connects++
+                    elapsed += if (connects == 1) 3000 else secondMs
+                    if (invalidateAt == 1) valid = false
+                    if (connects == 1) firstResult else secondResult
+                },
+                control = {
+                    controls++
+                    elapsed += verifyMs
+                    if (invalidateAt == 2) valid = false
+                    controls != badControl
+                },
+                pause = {
+                    if (invalidateAt == 3) valid = false
+                    elapsed += gap
+                }
+            )
+            assertion(connects == expectedConnects && controls == expectedControls)
+            return observed
+        }
+        assertion(sample() == LocalProbeWindow.Observation.REPEATED_TIMEOUT)
+        assertion(sample(open, expectedConnects = 1, expectedControls = 0) == LocalProbeWindow.Observation.TCP_OPEN)
+        assertion(sample(error, expectedConnects = 1, expectedControls = 0) == LocalProbeWindow.Observation.INDETERMINATE)
+        assertion(sample(secondResult = open, expectedControls = 1) == LocalProbeWindow.Observation.TCP_OPEN)
+        assertion(sample(secondResult = error, expectedControls = 1) == LocalProbeWindow.Observation.INDETERMINATE)
+        assertion(sample(badControl = 1, expectedConnects = 1, expectedControls = 1) == LocalProbeWindow.Observation.NO_CONTROL)
+        assertion(sample(badControl = 2) == LocalProbeWindow.Observation.NO_CONTROL)
+        assertion(sample(invalidateAt = 1, expectedConnects = 1, expectedControls = 0) == stale)
+        assertion(sample(invalidateAt = 2, expectedConnects = 1, expectedControls = 1) == stale)
+        assertion(sample(invalidateAt = 3, expectedConnects = 1, expectedControls = 1) == stale)
+        assertion(sample(verifyMs = 5001, expectedConnects = 1, expectedControls = 1) == stale)
+        assertion(sample(gap = -1, expectedConnects = 1, expectedControls = 1) == stale)
+        assertion(sample(gap = 0, secondMs = 999) == stale)
+        assertion(sample(gap = 27000) == stale)
+        assertion(sample(verifyMs = 5000) == LocalProbeWindow.Observation.REPEATED_TIMEOUT)
+        for (ip in listOf("", "010.0.0.1", "0.0.0.0", "127.0.0.1", "255.255.255.255", "10.1.2.3",
+            "172.16.0.1", "192.168.0.1", "169.254.1.1", "198.18.0.1", "203.0.113.1", "100.64.0.1",
+            "224.1.1.1", "::1", "1.1.1.256", "dns.example", "1.2.3", "1.2.03.4"))
+            assertion(LocalProbeWindow.address(ip) == null)
+        assertion(LocalProbeWindow.controlOrigin("https://1.1.1.1:8444", "8.8.8.8") == ("1.1.1.1" to 8444))
+        assertion(LocalProbeWindow.controlOrigin("https://1.1.1.1", "8.8.8.8") == ("1.1.1.1" to 443))
+        for (url in listOf("", "https://8.8.8.8:8444", "http://1.1.1.1", "https://1.1.1.1/test",
+            "https://127.0.0.1", "https://1.1.1.1:0", "https://1.1.1.1:65536", "https://example.org"))
+            assertion(LocalProbeWindow.controlOrigin(url, "8.8.8.8") == null)
     }
     println("ShieldCoordinator: $checks scenarios passed")
 }
