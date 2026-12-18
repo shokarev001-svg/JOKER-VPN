@@ -27,6 +27,7 @@ import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.joker.shield.NativeOperationGate
 import com.v2ray.ang.joker.shield.LocalCoreObservation
+import com.v2ray.ang.joker.shield.LocalProbeWindow
 import com.v2ray.ang.joker.shield.ProbeEpoch
 import com.v2ray.ang.joker.shield.ReloadGate
 import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
@@ -56,12 +57,12 @@ object CoreServiceManager {
 
     private val coreController: CoreController = CoreNativeManager.newCoreController(CoreCallback())
     private val mMsgReceive = ReceiveMessageHandler()
-    private var currentConfig: ProfileItem? = null
+    @Volatile private var currentConfig: ProfileItem? = null
     // Bind automatic handover to the explicitly started profile, not the UI selection.
     @Volatile private var runningProfileGuid: String? = null
     private var processFinder: XrayProcessFinder? = null
     private var browserDialer: IDialerService? = null
-    private var networkMonitor: NetworkMonitor? = null
+    @Volatile private var networkMonitor: NetworkMonitor? = null
     private val probeEpoch = ProbeEpoch()
     private val localCoreObservation = LocalCoreObservation()
     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -79,7 +80,13 @@ object CoreServiceManager {
     var serviceControl: SoftReference<ServiceControl>? = null
         set(value) {
             if (field?.get() !== value?.get()) shieldRecoveryAdmission.cancel()
-            if (field?.get() !== value?.get()) localCoreObservation.invalidate()
+            if (field?.get() !== value?.get()) {
+                if (field?.get() is CoreVpnService) {
+                    probeEpoch.invalidate()
+                    connectionTestScope.coroutineContext.cancelChildren()
+                }
+                localCoreObservation.invalidate()
+            }
             field = value
             val service = value?.get()?.getService()
             CoreNativeManager.initCoreEnv(service)
@@ -330,6 +337,7 @@ object CoreServiceManager {
                 if (monitorIsCurrent()) {
                     probeEpoch.invalidate()
                     shieldRecoveryAdmission.cancel()
+                    if (service is CoreVpnService) connectionTestScope.coroutineContext.cancelChildren()
                     localCoreObservation.invalidate()
                     observeShield(service, if (available) ShieldLifecycleObserver.Event.NETWORK_CHANGED else ShieldLifecycleObserver.Event.NETWORK_LOST)
                 }
@@ -457,6 +465,10 @@ object CoreServiceManager {
         connectionTestScope.coroutineContext.cancelChildren()
         val epoch = probeEpoch.capture()
         val observationToken = localCoreObservation.capture()
+        val monitor = networkMonitor
+        val network = monitor?.probeSnapshot()
+        val profile = currentConfig
+        val session = lifecycleEpoch.capture()
         connectionTestScope.launch {
             var time = -1L
             var errorStr = ""
@@ -497,9 +509,32 @@ object CoreServiceManager {
                     }
                     observeShield(service, if (time >= 0) ShieldLifecycleObserver.Event.CORE_PROBE_OK else ShieldLifecycleObserver.Event.CORE_PROBE_FAILED)
                     MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_RESULT, result, requestId)
+                    if (service is CoreVpnService && time < 0 && profile != null &&
+                        monitor != null && network != null &&
+                        runningProfileGuid == MmkvManager.MEMBERSHIP_PROFILE_GUID &&
+                        profile.configType.name == "VLESS" && profile.network == "tcp" &&
+                        profile.security == "reality" && profile.serverPort == "443") {
+                        // An opaque native failure is not a timeout. Test the running
+                        // subscriber destination separately after returning the UI result.
+                        val host = profile.server ?: return@withContext
+                        connectionTestScope.launch diagnostic@ {
+                            fun current() = probeEpoch.isCurrent(epoch) && lifecycleEpoch.isCurrent(session) &&
+                                networkMonitor === monitor && monitor.isProbeCurrent(network) &&
+                                getService() === service && !isReloading && currentConfig === profile &&
+                                runningProfileGuid == MmkvManager.MEMBERSHIP_PROFILE_GUID &&
+                                profile.server == host && profile.serverPort == "443"
+                            if (!current()) return@diagnostic
+                            val path = service.observeSubscriberPath(network.first, host, ::current)
+                            ensureActive()
+                            if (path != LocalProbeWindow.Observation.STALE && current()) {
+                                LogUtil.i(AppConfig.TAG, "GLOBAL_SHIELD subscriber_path=${path.name} tunnel=UNVERIFIED")
+                            }
+                        }
+                    }
                 } else {
                     MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_CANCEL, "", requestId)
                 }
+                Unit
             }
         }.invokeOnCompletion { cause ->
             if (cause is CancellationException) {

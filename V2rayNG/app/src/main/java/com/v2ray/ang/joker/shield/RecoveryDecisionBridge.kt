@@ -240,17 +240,13 @@ internal class LocalProbeWindow {
         if (running !== p) return false
         running = null
         if (!matches(p, c) || timeoutAtMs == null || verifiedControlAtMs == null ||
-            timeoutAtMs !in p.start.nowMs..c.nowMs ||
-            verifiedControlAtMs !in timeoutAtMs..c.nowMs ||
-            verifiedControlAtMs - timeoutAtMs > 5_000L ||
-            c.nowMs - timeoutAtMs > 30_000L) {
+            !validRound(p.start.nowMs, timeoutAtMs, verifiedControlAtMs, c.nowMs)) {
             clear()
             return false
         }
         val last = second ?: first
         val next = Timeout(p, timeoutAtMs, verifiedControlAtMs)
-        if (last == null || timeoutAtMs - last.control < 1_000L ||
-            c.nowMs - last.failed > 30_000L || !matches(last.probe, c)) {
+        if (last == null || !validPair(last.failed, last.control, timeoutAtMs, c.nowMs) || !matches(last.probe, c)) {
             first = next
             second = null
             return false
@@ -277,4 +273,76 @@ internal class LocalProbeWindow {
         return running == null && matches(a.probe, c) && matches(b.probe, c) &&
             c.nowMs >= b.control && c.nowMs - a.failed <= 30_000L && b.failed == failedAtMs
     }
+
+    companion object {
+        private fun validRound(start: Long, timeout: Long, control: Long, now: Long) =
+            start >= 0 && timeout in start..now && control in timeout..now &&
+                control - timeout <= 5_000L && now - timeout <= 30_000L
+
+        private fun validPair(first: Long, control: Long, second: Long, now: Long) =
+            second - control >= 1_000L && now - first <= 30_000L
+
+        // Numeric public IPv4 only. Never resolve a user-supplied host on a direct path.
+        fun address(host: String): ByteArray? {
+            val parts = host.split('.')
+            if (parts.size != 4 || parts.any { !it.matches(Regex("0|[1-9][0-9]{0,2}")) }) return null
+            val octets = parts.map { it.toInt() }
+            val (a, b, c) = octets
+            if (octets.any { it > 255 } || a == 0 || a == 10 || a == 127 || a >= 224 ||
+                a == 100 && b in 64..127 || a == 169 && b == 254 || a == 172 && b in 16..31 ||
+                a == 192 && (b == 168 || b == 0 && c in setOf(0, 2) || b == 88 && c == 99) ||
+                a == 198 && (b in 18..19 || b == 51 && c == 100) ||
+                a == 203 && b == 0 && c == 113) return null
+            return ByteArray(4) { octets[it].toByte() }
+        }
+
+        // Only the configured HTTPS origin. No arbitrary URLs, DNS, HTTP or tokens.
+        fun controlOrigin(base: String, primary: String): Pair<String, Int>? {
+            val match = Regex("https://([0-9.]+)(?::([0-9]{1,5}))?").matchEntire(base) ?: return null
+            val host = match.groupValues[1]
+            val port = match.groupValues[2].ifEmpty { "443" }.toInt()
+            if (host == primary || address(host) == null || port !in 1..65535) return null
+            return host to port
+        }
+
+        // An unsigned active subscription can diagnose the route but cannot mint a
+        // recovery ticket. All samples live within this one device request.
+        suspend fun observe(
+            current: () -> Boolean, elapsed: () -> Long, connect: suspend () -> Connection,
+            control: suspend () -> Boolean, pause: suspend () -> Unit
+        ): Observation {
+            var first = 0L
+            var verified = 0L
+            repeat(2) { index ->
+                if (!current()) return Observation.STALE
+                val start = elapsed()
+                if (index == 1 && start < verified) return Observation.STALE
+                val result = connect()
+                val failed = elapsed()
+                if (!current() || failed < start) return Observation.STALE
+                when (result) {
+                    Connection.OPEN -> return Observation.TCP_OPEN
+                    Connection.ERROR -> return Observation.INDETERMINATE
+                    Connection.TIMEOUT -> Unit
+                }
+                val authenticated = control()
+                val response = elapsed()
+                if (!current()) return Observation.STALE
+                if (!authenticated) return Observation.NO_CONTROL
+                val now = elapsed()
+                if (!validRound(start, failed, response, now)) return Observation.STALE
+                if (index == 1) {
+                    return if (validPair(first, verified, failed, now)) Observation.REPEATED_TIMEOUT
+                    else Observation.STALE
+                }
+                first = failed
+                verified = response
+                pause()
+            }
+            return Observation.INDETERMINATE
+        }
+    }
+
+    enum class Connection { OPEN, TIMEOUT, ERROR }
+    enum class Observation { TCP_OPEN, INDETERMINATE, STALE, NO_CONTROL, REPEATED_TIMEOUT }
 }

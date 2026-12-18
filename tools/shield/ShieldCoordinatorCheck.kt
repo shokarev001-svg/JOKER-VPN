@@ -1,6 +1,6 @@
 package com.v2ray.ang.joker.shield
 
-fun main() {
+suspend fun main() {
     val pass = TrafficSafetyPolicy.Evidence.PASS
     val safe = TrafficSafetyPolicy.Input(true, true, true, 1, 1, true,
         pass, pass, pass, pass, 1000, 1000, networkGeneration = 7, evidenceNetworkGeneration = 7)
@@ -417,6 +417,70 @@ fun main() {
         go.countDown()
         pool.shutdownNow()
         check(pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS))
+    }
+    // Fake elapsed time and transport. No network, Android or sleeps in these checks.
+    run {
+        val timeout = LocalProbeWindow.Connection.TIMEOUT
+        val open = LocalProbeWindow.Connection.OPEN
+        val error = LocalProbeWindow.Connection.ERROR
+        val stale = LocalProbeWindow.Observation.STALE
+        suspend fun sample(
+            firstResult: LocalProbeWindow.Connection = timeout,
+            secondResult: LocalProbeWindow.Connection = timeout,
+            badControl: Int = 0, invalidateAt: Int = 0, gap: Long = 1000,
+            verifyMs: Long = 200, secondMs: Long = 3000,
+            expectedConnects: Int = 2, expectedControls: Int = 2
+        ): LocalProbeWindow.Observation {
+            var elapsed = 0L
+            var connects = 0
+            var controls = 0
+            var valid = true
+            val observed = LocalProbeWindow.observe(
+                current = { valid }, elapsed = { elapsed },
+                connect = {
+                    connects++
+                    elapsed += if (connects == 1) 3000 else secondMs
+                    if (invalidateAt == 1) valid = false
+                    if (connects == 1) firstResult else secondResult
+                },
+                control = {
+                    controls++
+                    elapsed += verifyMs
+                    if (invalidateAt == 2) valid = false
+                    controls != badControl
+                },
+                pause = {
+                    if (invalidateAt == 3) valid = false
+                    elapsed += gap
+                }
+            )
+            assertion(connects == expectedConnects && controls == expectedControls)
+            return observed
+        }
+        assertion(sample() == LocalProbeWindow.Observation.REPEATED_TIMEOUT)
+        assertion(sample(open, expectedConnects = 1, expectedControls = 0) == LocalProbeWindow.Observation.TCP_OPEN)
+        assertion(sample(error, expectedConnects = 1, expectedControls = 0) == LocalProbeWindow.Observation.INDETERMINATE)
+        assertion(sample(secondResult = open, expectedControls = 1) == LocalProbeWindow.Observation.TCP_OPEN)
+        assertion(sample(secondResult = error, expectedControls = 1) == LocalProbeWindow.Observation.INDETERMINATE)
+        assertion(sample(badControl = 1, expectedConnects = 1, expectedControls = 1) == LocalProbeWindow.Observation.NO_CONTROL)
+        assertion(sample(badControl = 2) == LocalProbeWindow.Observation.NO_CONTROL)
+        assertion(sample(invalidateAt = 1, expectedConnects = 1, expectedControls = 0) == stale)
+        assertion(sample(invalidateAt = 2, expectedConnects = 1, expectedControls = 1) == stale)
+        assertion(sample(invalidateAt = 3, expectedConnects = 1, expectedControls = 1) == stale)
+        assertion(sample(verifyMs = 5001, expectedConnects = 1, expectedControls = 1) == stale)
+        assertion(sample(gap = -1, expectedConnects = 1, expectedControls = 1) == stale)
+        assertion(sample(gap = 0, secondMs = 999) == stale)
+        assertion(sample(gap = 27000) == stale)
+        assertion(sample(verifyMs = 5000) == LocalProbeWindow.Observation.REPEATED_TIMEOUT)
+        for (ip in listOf("", "010.0.0.1", "0.0.0.0", "127.0.0.1", "255.255.255.255", "10.1.2.3",
+            "172.16.0.1", "192.168.0.1", "169.254.1.1", "198.18.0.1", "203.0.113.1", "100.64.0.1",
+            "224.1.1.1", "::1", "1.1.1.256", "dns.example", "1.2.3", "1.2.03.4"))
+            assertion(LocalProbeWindow.address(ip) == null)
+        assertion(LocalProbeWindow.controlOrigin("https://1.1.1.1:8444", "8.8.8.8") == ("1.1.1.1" to 8444))
+        assertion(LocalProbeWindow.controlOrigin("https://1.1.1.1", "8.8.8.8") == ("1.1.1.1" to 443))
+        for (url in listOf("", "https://8.8.8.8:8444", "http://1.1.1.1", "https://1.1.1.1/test",
+            "https://127.0.0.1", "https://1.1.1.1:0", "https://1.1.1.1:65536", "https://example.org"))
+            assertion(LocalProbeWindow.controlOrigin(url, "8.8.8.8") == null)
     }
     println("ShieldCoordinator: $checks scenarios passed")
 }

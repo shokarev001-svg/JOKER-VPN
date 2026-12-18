@@ -1,10 +1,10 @@
 package com.v2ray.ang.joker.shield
 
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 
 class LocalProbeWindowTest {
     private val window = LocalProbeWindow()
@@ -47,5 +47,14 @@ class LocalProbeWindowTest {
         window.clear()
         assertFalse(window.finish(stale, at(3200), 2800, 2900))
         assertFalse(window.confirms(at(3300), 2800))
+    }
+
+    @Test fun noControlForSharedHostUntrustedSchemesOrNonPublicDestinations() {
+        val primary = "8.8.8.8"
+        assertNotNull(LocalProbeWindow.controlOrigin("https://1.1.1.1:8444", primary))
+        for (origin in listOf("", "http://1.1.1.1", "https://8.8.8.8:8444",
+            "https://127.0.0.1", "https://10.0.0.1", "https://1.1.1.1/path",
+            "https://1.1.1.1:65536", "https://1.1.1.1:0", "https://example.org"))
+            assertNull(LocalProbeWindow.controlOrigin(origin, primary))
     }
 }
