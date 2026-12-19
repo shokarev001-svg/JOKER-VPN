@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import datetime
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ import time
 
 DB = Path("/var/lib/joker-activation/ledger.sqlite3")
 STATE = Path("/var/lib/joker-shield")
-IPS = ("195.133.20.123", "147.45.156.211")
+PROFILE = Path("/etc/joker-activation/vpn-endpoint.json")
 
 
 def command(*args):
@@ -95,30 +96,81 @@ def backup_fresh(directory, now=None, max_age=36 * 3600):
         return False
 
 
+def monitor_address(name):
+    """Only explicit administrator targets. Never probe an address read from a profile."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return None
+    address = ipaddress.IPv4Address(raw)
+    # Keep special-use ranges out even on Python versions with older address tables.
+    if (not address.is_global or address.is_multicast or address.is_reserved
+            or address in ipaddress.IPv4Network("192.0.0.0/24")
+            or address in ipaddress.IPv4Network("192.88.99.0/24")):
+        raise ValueError("Expected a public unicast address")
+    return str(address)
+
+
+def profile_target(primary):
+    """Compare only the on-disk TCP destination; this does not verify a served profile."""
+    try:
+        fd = os.open(PROFILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                return "unreadable"
+            raw = source.read(16385)
+        if len(raw) > 16384:
+            return "invalid"
+        profile = json.loads(raw.decode("utf-8"))
+    except FileNotFoundError:
+        return "missing"
+    except (OSError, ValueError, RecursionError):
+        return "unreadable"
+    if (not isinstance(profile, dict) or type(profile.get("port")) is not int
+            or not isinstance(profile.get("host"), str)):
+        return "invalid"
+    return "match" if (profile["host"] == primary and profile["port"] == 443
+                       and profile.get("network") == "tcp") else "mismatch"
+
+
 def endpoint_report():
-    """Local reachability only: never select or rewrite a user's VPN endpoint."""
-    endpoints = {}
-    for label, ip in zip(("primary", "reserve"), IPS):
-        port_open = tcp(ip, 443)
-        api_ok = api(ip, 8444, tls=True)
-        endpoints[label] = {
-            "tcp_443": port_open,
-            "subscription_api_tls": api_ok,
-            "vpn_handshake": "not_tested",
-        }
-    primary = endpoints["primary"]["tcp_443"]
-    reserve = endpoints["reserve"]["tcp_443"]
-    if primary and reserve:
+    """Local reachability only. An absent reserve or API has not been tested."""
+    endpoints = {label: {"tcp_443": None, "subscription_api_tls": None,
+                         "vpn_handshake": "not_tested"} for label in ("primary", "reserve")}
+    report = {"scope": "VPS-local", "endpoints": endpoints, "automatic_switch": False,
+              "checked_at_unix": int(time.time()), "profile_target": "not_checked",
+              "api_tls": None}
+    try:
+        primary = monitor_address("JOKER_MONITOR_PRIMARY")
+        reserve = monitor_address("JOKER_MONITOR_RESERVE")
+        api_host = monitor_address("JOKER_MONITOR_API")
+        if primary and primary == reserve:
+            raise ValueError("Reserve must be independent")
+    except ValueError:
+        return dict(report, state="invalid_targets")
+    if not primary:
+        return dict(report, state="primary_unconfigured")
+
+    report["profile_target"] = profile_target(primary)
+    if api_host:
+        report["api_tls"] = api(api_host, 8444, tls=True)
+    for label, ip in (("primary", primary), ("reserve", reserve)):
+        if ip:
+            endpoints[label]["tcp_443"] = tcp(ip, 443)
+            if ip == api_host:
+                endpoints[label]["subscription_api_tls"] = report["api_tls"]
+    main_ok = endpoints["primary"]["tcp_443"]
+    backup_ok = endpoints["reserve"]["tcp_443"]
+    if reserve is None:
+        state = "primary_tcp_no_reserve" if main_ok else "primary_unreachable_no_reserve"
+    elif main_ok and backup_ok:
         state = "both_tcp_reachable"
-    elif primary:
+    elif main_ok:
         state = "primary_tcp_only"
-    elif reserve:
+    elif backup_ok:
         state = "reserve_tcp_only_needs_device_test"
     else:
         state = "neither_tcp_reachable"
-    return {"state": state, "scope": "VPS-local",
-            "endpoints": endpoints, "automatic_switch": False,
-            "checked_at_unix": int(time.time())}
+    return dict(report, state=state)
 
 
 def health(recover=False):
@@ -152,11 +204,12 @@ def health(recover=False):
     except ValueError:
         checks["sync_recent"] = False
     reachability = endpoint_report()
+    checks["profile_target_matches"] = reachability["profile_target"] == "match"
     for label, endpoint in reachability["endpoints"].items():
-        checks[label + "_local_tcp"] = endpoint["tcp_443"]
+        # A missing reserve still degrades redundancy, with a distinct unconfigured state.
+        checks[label + "_local_tcp"] = endpoint["tcp_443"] is True
     checks["local_api_http"] = api("127.0.0.1", 8088)
-    checks["primary_api_https"] = reachability["endpoints"]["primary"]["subscription_api_tls"]
-    # The reserve TLS API is informational until its listener/certificate is provisioned.
+    checks["primary_api_https"] = reachability["api_tls"] is True
     # An open port or an unauthenticated API response cannot establish VPN readiness.
     try:
         count = db_counts()
@@ -213,11 +266,19 @@ def backup(source=DB, directory=STATE / "backups", keep=7):
 
 
 def main():
-    os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("health", "backup"))
+    parser.add_argument("mode", choices=("health", "backup", "endpoints"))
     parser.add_argument("--recover", action="store_true")
     args = parser.parse_args()
+    if args.mode == "endpoints":
+        if args.recover:
+            parser.error("endpoints is read-only")
+        report = endpoint_report()
+        print(json.dumps(report, sort_keys=True))
+        if report["state"] in ("primary_unconfigured", "invalid_targets"):
+            return 2
+        return 0 if report["endpoints"]["primary"]["tcp_443"] else 1
+    os.umask(0o077)
     try:
         STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
         if args.mode == "backup":

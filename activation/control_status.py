@@ -14,6 +14,7 @@ CHECKS = {
     "sync_timer": "Таймер синхронизации",
     "sync_last_result": "Последняя синхронизация",
     "sync_recent": "Свежесть синхронизации",
+    "profile_target_matches": "Адрес профиля совпадает с основным",
     "primary_local_tcp": "Основной IP (TCP)",
     "reserve_local_tcp": "Резервный IP (TCP)",
     "local_api_http": "Локальный API",
@@ -76,7 +77,27 @@ def health_summary(path, now=None, max_age=240):
         if not required <= checks.keys():
             return None
         state = "DEGRADED" if report["status"] == "DEGRADED" or not all(checks.values()) else "OK"
-        return {"state": state, "checks": checks, "age_seconds": int(age)}
+        # Legacy reports have no api_tls field. Only interpret explicit nulls
+        # from the new schema. Never display raw endpoint data or status strings.
+        untested = []
+        detail = report.get("endpoint_reachability")
+        if isinstance(detail, dict) and "api_tls" in detail:
+            endpoints = detail.get("endpoints")
+            targets = {"primary_api_https": detail["api_tls"]}
+            for label in ("primary", "reserve"):
+                node = endpoints.get(label) if isinstance(endpoints, dict) else None
+                targets[label + "_local_tcp"] = node.get("tcp_443") if isinstance(node, dict) else None
+            for key, value in targets.items():
+                if type(value) is not bool:
+                    untested.append(key)
+                if value is not True:
+                    state = "DEGRADED"
+            if detail.get("profile_target") in (None, "not_checked"):
+                untested.append("profile_target_matches")
+            if (detail.get("profile_target") != "match" or
+                    not {"profile_target_matches", "reserve_local_tcp"} <= checks.keys()):
+                state = "DEGRADED"
+        return {"state": state, "checks": checks, "age_seconds": int(age), "untested": untested}
     except (OSError, ValueError, TypeError):
         return None
 
@@ -97,8 +118,12 @@ def render_status(ledger_path, health_path):
             monitoring = "<p>Данные мониторинга устарели. Текущее состояние неизвестно.</p>"
         else:
             label = "Локальные проверки пройдены" if health["state"] == "OK" else "Есть неисправности"
-            items = "".join(f"<p>{CHECKS[key]}: {'OK' if value else 'Ошибка'}</p>"
-                            for key, value in health["checks"].items())
+            if health["untested"]:
+                label = "Часть проверок не выполнена"
+            items = ""
+            for key, value in health["checks"].items():
+                result = "Не проверено" if key in health["untested"] else ("OK" if value else "Ошибка")
+                items += f"<p>{CHECKS[key]} — {result}</p>"
             monitoring = f'<p>{label} · возраст отчёта {health["age_seconds"]} с.</p>{items}'
     return ("<h2>Подписки (только чтение)</h2>" + subscriptions
             + "<h2>Серверный мониторинг</h2>" + monitoring
