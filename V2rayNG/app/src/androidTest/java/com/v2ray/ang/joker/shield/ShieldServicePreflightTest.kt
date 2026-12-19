@@ -42,9 +42,19 @@ class ShieldServicePreflightTest {
                     .setAction(VpnService.SERVICE_INTERFACE)
                 assertNotNull(activity.startForegroundService(intent))
             }
-            // The companion CI log check proves the service actually reached
-            // the rejection branch; absence alone is not evidence of startup.
-            SystemClock.sleep(2000)
+            // The workflow clears logcat before this run. Observe the daemon
+            // rejecting this start before checking for a subsequent restart.
+            val command = "logcat -d -s " + context.packageName + ":V"
+            val rejectBy = SystemClock.elapsedRealtime() + 15000
+            var rejected = false
+            while (!rejected && SystemClock.elapsedRealtime() < rejectBy) {
+                val fd = instrumentation.uiAutomation.executeShellCommand(command)
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().useLines { lines ->
+                    rejected = lines.any { "StartCore-VPN: Selected profile unavailable" in it }
+                }
+                if (!rejected) SystemClock.sleep(200)
+            }
+            assertTrue("Daemon must reject missing profile", rejected)
             val deadline = SystemClock.elapsedRealtime() + 10000
             while (serviceRunning() && SystemClock.elapsedRealtime() < deadline) {
                 SystemClock.sleep(200)

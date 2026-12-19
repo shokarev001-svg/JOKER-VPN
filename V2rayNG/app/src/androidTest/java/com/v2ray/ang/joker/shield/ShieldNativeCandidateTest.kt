@@ -74,7 +74,7 @@ class ShieldNativeCandidateTest {
                             val line = reader.readLine() ?: return@use
                             if (line.isEmpty()) {
                                 if (!responding) {
-                                    if (silent) Thread.sleep(3300)
+                                    if (silent) Thread.sleep(1800)
                                     return@use
                                 }
                                 hits.incrementAndGet()
@@ -104,7 +104,7 @@ class ShieldNativeCandidateTest {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(loopback, proxy), 2000)
                 connected = true
-                socket.soTimeout = 3000
+                socket.soTimeout = if (stage == "PHOENIX") 1450 else 3000
                 phase = Phase.WRITE
                 val req = "GET http://$host:$target/lab HTTP/1.1\r\nHost: $host:$target\r\nConnection: close\r\n\r\n"
                 socket.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
@@ -252,7 +252,7 @@ class ShieldNativeCandidateTest {
             delivery("b")
             val recoveryMs = elapsed() - outage
             primary.silent = false
-            assertTrue("two real read timeouts", recoveryMs >= 7000)
+            assertTrue("two real read timeouts", recoveryMs >= 3900)
             primary.responding = true
             tick()
             delivery("b")
@@ -357,7 +357,7 @@ class ShieldNativeCandidateTest {
                         runPair("RESERVE", reserve, userB, userB, true)
                         assertEquals(1, primary.hits.get())
                         assertEquals(1, reserve.hits.get())
-                        exerciseRecovery(primary, reserve, unused.localPort)
+                        repeat(3) { exerciseRecovery(primary, reserve, unused.localPort) }
                         assertEquals(1, control.hits.get())
                     }
                 }

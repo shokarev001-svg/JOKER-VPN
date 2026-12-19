@@ -1,7 +1,7 @@
-name: JOKER PHOENIX silent timeout and Rescue
+name: JOKER PHOENIX three timed silent outages
 on:
   push:
-    branches: [lab/phoenix-rescue]
+    branches: [lab/phoenix-timing]
 permissions:
   contents: read
 jobs:
@@ -261,6 +261,7 @@ jobs:
             if [ "$test" = ShieldNativeCandidateTest ]; then
               "$adb" logcat -d -s PHOENIX_LAB:I | tee "$RUNNER_TEMP/phoenix.txt"
               grep -qE "recoveryMs=[0-9]+ sticky=true bothClosed=true resumed=true stopped=true" "$RUNNER_TEMP/phoenix.txt" || failed=1
+              test "$(grep -c "recoveryMs=" "$RUNNER_TEMP/phoenix.txt")" -eq 3 || failed=1
             fi
             if [ "$test" = ShieldServicePreflightTest ]; then
               sleep 3
