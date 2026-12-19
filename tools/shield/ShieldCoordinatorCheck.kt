@@ -184,7 +184,7 @@ suspend fun main() {
         fun pair() {
             window.clear()
             assertion(!round(0, 1000, 1100, 1200))
-            assertion(round(2000, 9000, 9200, 9500))
+            assertion(round(2100, 9000, 9200, 9500))
         }
         pair()
         val now = at(10000)
@@ -212,7 +212,7 @@ suspend fun main() {
         assertion(!round(22000, 23000, 28001, 29000))
         assertion(!round(30000, 31000, 36000, 36000))
         assertion(!round(36000, 36999, 37000, 37000))
-        assertion(round(37000, 38000, 38001, 39000))
+        assertion(round(38000, 38000, 38001, 39000))
         assertion(!round(40000, 39999, 40000, 41000))
         assertion(!round(42000, 43000, 42999, 44000))
         assertion(!round(45000, 46000, 47001, 47000))
@@ -235,7 +235,7 @@ suspend fun main() {
             val single = missing.copy(nowMs = 1200, localObservedAtMs = 1000)
             val oneTimeout = recovery.copy(safety = local.safety.copy(nowMs = 1200, observedAtMs = 1000))
             assertion(bridge.issue(oneTimeout, single, at(1200), roster, "lab", 1000, synthetic) == null)
-            val secondProbe = checkNotNull(bridge.beginLocalProbe(at(2000)))
+            val secondProbe = checkNotNull(bridge.beginLocalProbe(at(2100)))
             assertion(bridge.finishLocalProbe(secondProbe, at(9500), 9000, 9200))
         }
         fun localTicket() = bridge.issue(local, missing, now, roster, "lab", 1000, synthetic)
@@ -469,7 +469,9 @@ suspend fun main() {
         assertion(sample(invalidateAt = 3, expectedConnects = 1, expectedControls = 1) == stale)
         assertion(sample(verifyMs = 5001, expectedConnects = 1, expectedControls = 1) == stale)
         assertion(sample(gap = -1, expectedConnects = 1, expectedControls = 1) == stale)
-        assertion(sample(gap = 0, secondMs = 999) == stale)
+        assertion(sample(gap = 0, expectedConnects = 1, expectedControls = 1) == stale)
+        assertion(sample(gap = 999, expectedConnects = 1, expectedControls = 1) == stale)
+        assertion(sample(gap = 30001, expectedConnects = 1, expectedControls = 1) == stale)
         assertion(sample(gap = 27000) == stale)
         assertion(sample(verifyMs = 5000) == LocalProbeWindow.Observation.REPEATED_TIMEOUT)
         for (ip in listOf("", "010.0.0.1", "0.0.0.0", "127.0.0.1", "255.255.255.255", "10.1.2.3",

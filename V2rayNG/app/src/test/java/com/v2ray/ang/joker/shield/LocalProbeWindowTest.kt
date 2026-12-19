@@ -18,13 +18,20 @@ class LocalProbeWindowTest {
 
     @Test fun consecutiveControlledTimeoutsExpireTogether() {
         firstTimeout()
-        val probe = checkNotNull(window.begin(at(1500)))
+        val probe = checkNotNull(window.begin(at(2100)))
         assertTrue(window.finish(probe, at(3000), 2800, 2900))
         assertTrue(window.confirms(at(31000), 2800))
         assertFalse(window.confirms(at(31001), 2800))
         assertFalse(window.confirms(at(3200).copy(network = 8), 2800))
         window.clear()
         assertFalse(window.confirms(at(3200), 2800))
+    }
+
+    @Test fun longConnectDoesNotReplaceThePauseBetweenProbes() {
+        firstTimeout()
+        val early = checkNotNull(window.begin(at(2099)))
+        assertFalse(window.finish(early, at(5300), 5099, 5200))
+        assertFalse(window.confirms(at(5300), 5099))
     }
 
     @Test fun successfulOrUncontrolledProbeBreaksSequence() {

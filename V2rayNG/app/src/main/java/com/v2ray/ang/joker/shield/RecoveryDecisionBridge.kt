@@ -246,7 +246,7 @@ internal class LocalProbeWindow {
         }
         val last = second ?: first
         val next = Timeout(p, timeoutAtMs, verifiedControlAtMs)
-        if (last == null || !validPair(last.failed, last.control, timeoutAtMs, c.nowMs) || !matches(last.probe, c)) {
+        if (last == null || !validPair(last.failed, last.control, p.start.nowMs, c.nowMs) || !matches(last.probe, c)) {
             first = next
             second = null
             return false
@@ -279,8 +279,9 @@ internal class LocalProbeWindow {
             start >= 0 && timeout in start..now && control in timeout..now &&
                 control - timeout <= 5_000L && now - timeout <= 30_000L
 
-        private fun validPair(first: Long, control: Long, second: Long, now: Long) =
-            second - control >= 1_000L && now - first <= 30_000L
+        // A slow second connect must never count as the quiet interval between probes.
+        private fun validPair(first: Long, control: Long, secondStart: Long, now: Long) =
+            secondStart - control >= 1_000L && now - first <= 30_000L
 
         // Numeric public IPv4 only. Never resolve a user-supplied host on a direct path.
         fun address(host: String): ByteArray? {
@@ -316,7 +317,7 @@ internal class LocalProbeWindow {
             repeat(2) { index ->
                 if (!current()) return Observation.STALE
                 val start = elapsed()
-                if (index == 1 && start < verified) return Observation.STALE
+                if (index == 1 && !validPair(first, verified, start, start)) return Observation.STALE
                 val result = connect()
                 val failed = elapsed()
                 if (!current() || failed < start) return Observation.STALE
@@ -332,7 +333,7 @@ internal class LocalProbeWindow {
                 val now = elapsed()
                 if (!validRound(start, failed, response, now)) return Observation.STALE
                 if (index == 1) {
-                    return if (validPair(first, verified, failed, now)) Observation.REPEATED_TIMEOUT
+                    return if (validPair(first, verified, start, now)) Observation.REPEATED_TIMEOUT
                     else Observation.STALE
                 }
                 first = failed

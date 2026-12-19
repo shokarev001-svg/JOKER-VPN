@@ -34,9 +34,10 @@ class MembershipActivity : BaseComponentActivity() {
     override fun ScreenContent() {
         val state by model.state.collectAsStateWithLifecycle()
         val owner = LocalLifecycleOwner.current
-        DisposableEffect(owner) {
+        val profileName = stringResource(R.string.joker_membership_profile_name)
+        DisposableEffect(owner, profileName) {
             val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) model.onAction(MembershipAction.Refresh)
+                if (event == Lifecycle.Event.ON_RESUME) model.onAction(MembershipAction.RefreshProfile(profileName))
             }
             owner.lifecycle.addObserver(observer)
             onDispose { owner.lifecycle.removeObserver(observer) }
@@ -153,7 +154,7 @@ private fun MembershipScreen(state: MembershipUiState, recoveryConfigured: Boole
                 enabled = state.configured && !state.loading, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.joker_membership_redeem))
             }
-            OutlinedButton(onClick = { onAction(MembershipAction.Refresh) },
+            OutlinedButton(onClick = { onAction(MembershipAction.RefreshProfile(profileName)) },
                 enabled = state.configured && !state.loading, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.joker_membership_refresh))
             }
