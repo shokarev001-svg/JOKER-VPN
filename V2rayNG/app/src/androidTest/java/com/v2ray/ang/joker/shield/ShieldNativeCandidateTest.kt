@@ -55,6 +55,7 @@ class ShieldNativeCandidateTest {
         val port = socket.localPort
         val token = UUID.randomUUID().toString()
         @Volatile var responding = true
+        @Volatile var silent = false
         val hits = AtomicInteger()
         val accepts = AtomicInteger()
         val requestLines = AtomicInteger()
@@ -72,7 +73,10 @@ class ShieldNativeCandidateTest {
                         repeat(32) {
                             val line = reader.readLine() ?: return@use
                             if (line.isEmpty()) {
-                                if (!responding) return@use
+                                if (!responding) {
+                                    if (silent) Thread.sleep(3300)
+                                    return@use
+                                }
                                 hits.incrementAndGet()
                                 val response = "HTTP/1.1 200 OK\r\nContent-Length: ${token.length}\r\nConnection: close\r\n\r\n$token"
                                 conn.getOutputStream().write(response.toByteArray(Charsets.US_ASCII))
@@ -239,6 +243,7 @@ class ShieldNativeCandidateTest {
             tick()
             delivery("a")
             primary.responding = false
+            primary.silent = true
             val outage = elapsed()
             tick()
             delivery(null)
@@ -246,6 +251,8 @@ class ShieldNativeCandidateTest {
             tick()
             delivery("b")
             val recoveryMs = elapsed() - outage
+            primary.silent = false
+            assertTrue("two real read timeouts", recoveryMs >= 7000)
             primary.responding = true
             tick()
             delivery("b")
