@@ -21,4 +21,8 @@
     <string name="joker_membership_profile_unavailable">VPN 設定尚未就緒，請稍後再試。</string>
     <string name="joker_membership_profile_inactive">需要有效訂閱才能新增 VPN 設定。</string>
     <string name="joker_membership_profile_storage">無法儲存設定。請釋放儲存空間後再試。</string>
+    <string name="joker_saved_primary">下次連線 · 主要伺服器</string>
+    <string name="joker_saved_standby">下次連線 · 備用伺服器</string>
+    <string name="joker_choose_standby">選擇已儲存的備用伺服器</string>
+    <string name="joker_choose_primary">選擇主要伺服器</string>
 </resources>

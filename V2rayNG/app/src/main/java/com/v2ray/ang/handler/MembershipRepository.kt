@@ -29,6 +29,9 @@ interface MembershipSource {
     val configured: Boolean
     suspend fun fetch(key: String? = null): Membership
     suspend fun prepareProfile(name: String): Membership
+    suspend fun savedRoute(): SavedRoute? = null
+    suspend fun changeSavedRoute(expected: SavedRoute): SavedRoute =
+        throw MembershipException(MembershipError.PROFILE_UNAVAILABLE)
     val recoveryConfigured: Boolean get() = false
     suspend fun issueRecoveryCode(): String = throw MembershipException(MembershipError.RECOVERY_UNAVAILABLE)
     suspend fun recover(code: String): Membership = throw MembershipException(MembershipError.RECOVERY_UNAVAILABLE)
@@ -46,6 +49,28 @@ class MembershipRepository : MembershipSource {
     override suspend fun fetch(key: String?): Membership = request(key, false, "")
 
     override suspend fun prepareProfile(name: String): Membership = request(null, true, name)
+
+    override suspend fun savedRoute(): SavedRoute? = withContext(Dispatchers.IO) {
+        if (!configured || BuildConfig.JOKER_STANDBY_PUBLIC_KEY.isEmpty()) return@withContext null
+        try {
+            MmkvManager.savedRoute()
+        } catch (error: RuntimeException) {
+            LogUtil.e(message = "Membership standby read failed", throwable = IOException(error.javaClass.simpleName))
+            null
+        }
+    }
+
+    override suspend fun changeSavedRoute(expected: SavedRoute): SavedRoute = withContext(Dispatchers.IO) {
+        if (!configured) throw MembershipException(MembershipError.UNAVAILABLE)
+        try {
+            MmkvManager.changeSavedRoute(expected)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: RuntimeException) {
+            LogUtil.e(message = "Membership standby write failed", throwable = IOException(error.javaClass.simpleName))
+            throw MembershipException(MembershipError.STORAGE)
+        }
+    }
 
     override suspend fun issueRecoveryCode(): String {
         val code = recoveryRequest("/v1/recovery/issue", JSONObject()).optString("recovery_code")
@@ -98,14 +123,16 @@ class MembershipRepository : MembershipSource {
                         "invalid_key" -> MembershipError.INVALID_KEY
                         "used_key" -> MembershipError.USED_KEY
                         "expired_key" -> MembershipError.EXPIRED_KEY
+                        "revoked_token" -> MembershipError.NOT_ACTIVE
                         "profile_unavailable" -> MembershipError.PROFILE_UNAVAILABLE
                         else -> MembershipError.NETWORK
                     })
                 }
-                MembershipPayload.parse(text, includeProfile, profileName)
+                MembershipPayload.parse(text, includeProfile, profileName, BuildConfig.JOKER_STANDBY_PUBLIC_KEY)
             }
             coroutineContext.ensureActive()
-            parsed.profile?.let { MmkvManager.saveMembershipProfile(it) }
+            if (parsed.membership.status != "active") MmkvManager.forgetStandby()
+            parsed.profile?.let { MmkvManager.saveMembershipProfile(it, parsed.pair) }
             parsed.membership
         } catch (error: CancellationException) {
             throw error
@@ -113,6 +140,14 @@ class MembershipRepository : MembershipSource {
             LogUtil.e(message = "Membership profile save failed", throwable = IOException(error.javaClass.simpleName))
             throw MembershipException(MembershipError.STORAGE)
         } catch (error: MembershipException) {
+            if (error.reason == MembershipError.NOT_ACTIVE) {
+                try {
+                    MmkvManager.forgetStandby()
+                } catch (failure: RuntimeException) {
+                    LogUtil.e(message = "Membership standby removal failed", throwable = IOException(failure.javaClass.simpleName))
+                    throw MembershipException(MembershipError.STORAGE)
+                }
+            }
             throw error
         } catch (error: Exception) {
             // Exceptions from HTTP may include endpoint details; log a sanitized failure.
