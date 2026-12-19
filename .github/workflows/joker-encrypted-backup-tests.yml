@@ -1,7 +1,7 @@
 name: JOKER Encrypted Backup — regression
 on:
   push:
-    branches: [beta/encrypted-backup]
+    branches: [beta/encrypted-backup, lab/monitor-targets-2.3.19]
     paths: ['activation/**', '.github/workflows/joker-encrypted-backup-tests.yml']
 permissions:
   contents: read
