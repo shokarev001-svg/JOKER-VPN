@@ -21,8 +21,8 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-/** Offline emulator only. Sequential independent client/server pairs, synthetic identities and loopback sockets.
- * No VPN service, external address, production profile or automatic switch. */
+/** Offline emulator only. Independent client/server pairs, synthetic identities and loopback sockets.
+ * No VPN service, external address, production profile or device route changes. */
 @RunWith(AndroidJUnit4::class)
 class ShieldNativeCandidateTest {
     private val host = "127.0.0.1"
@@ -54,6 +54,7 @@ class ShieldNativeCandidateTest {
         private val socket = listener()
         val port = socket.localPort
         val token = UUID.randomUUID().toString()
+        @Volatile var responding = true
         val hits = AtomicInteger()
         val accepts = AtomicInteger()
         val requestLines = AtomicInteger()
@@ -71,6 +72,7 @@ class ShieldNativeCandidateTest {
                         repeat(32) {
                             val line = reader.readLine() ?: return@use
                             if (line.isEmpty()) {
+                                if (!responding) return@use
                                 hits.incrementAndGet()
                                 val response = "HTTP/1.1 200 OK\r\nContent-Length: ${token.length}\r\nConnection: close\r\n\r\n$token"
                                 conn.getOutputStream().write(response.toByteArray(Charsets.US_ASCII))
@@ -155,6 +157,119 @@ class ShieldNativeCandidateTest {
         assertEquals("$state diagnostic=$lastIoDiagnostic primary[${primary.diagnostic()}] reserve[${reserve.diagnostic()}]", expected, result == Response.MATCH)
     }
 
+    private fun signedRoster(a: ByteArray, b: ByteArray): SignedReserveRoster {
+        val key = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }.generateKeyPair()
+        fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes).joinToString("") { "%02x".format(java.util.Locale.ROOT, it) }
+        val payload = "JOKER-RESERVE-V1\nscope=lab\nnode=a:${digest(a)}\nnode=b:${digest(b)}\n"
+            .toByteArray(Charsets.US_ASCII)
+        val signature = java.security.Signature.getInstance("SHA256withRSA").run {
+            initSign(key.private)
+            update(SignedConfigVerifier.signingBytes(7, 100, 200, payload))
+            sign()
+        }
+        return SignedReserveRoster.verify(key.public as java.security.interfaces.RSAPublicKey, 7,
+            100, "lab", ConfigEnvelopeRecord(7, 100, 200, payload, signature))
+    }
+
+    private fun exerciseRecovery(primary: Canary, reserve: Canary, target: Int) {
+        fun core() = CoreNativeManager.newCoreController(object : CoreCallbackHandler {
+            override fun startup(): Long = 0
+            override fun shutdown(): Long = 0
+            override fun onEmitStatus(l: Long, s: String?): Long = 0
+        })
+        val ports = listener().use { a -> listener().use { b -> listener().use { c -> listener().use { d ->
+            listOf(a.localPort, b.localPort, c.localPort, d.localPort)
+        } } } }
+        val ids = listOf(UUID.randomUUID().toString(), UUID.randomUUID().toString())
+        val log = obj("loglevel" to "warning")
+        val receivers = listOf(primary, reserve)
+        val servers = ids.indices.map { i ->
+            obj("log" to log, "inbounds" to arr(server("server", ports[i], ids[i])),
+                "outbounds" to arr(canaryOut("canary", receivers[i].port))).toString()
+        }
+        val clients = ids.indices.map { i ->
+            obj("log" to log, "inbounds" to arr(http("client", ports[2 + i])),
+                "outbounds" to arr(client("peer", ports[i], ids[i]))).toString().toByteArray()
+        }
+        val roster = signedRoster(clients[0], clients[1])
+        fun elapsed() = android.os.SystemClock.elapsedRealtime()
+        val start = elapsed()
+        fun epoch() = PhoenixRecovery.Epoch(1, 2, 7, "lab", elapsed(),
+            100 + (elapsed() - start) / 1000, start + 90000, true, true, true)
+        val recovery = checkNotNull(PhoenixRecovery.open(epoch(), roster, "a", clients[0], "b", clients[1]))
+        val cores = List(4) { core() }
+        fun send(node: String): Response {
+            val i = when (node) {
+                "a" -> 0
+                "b" -> 1
+                else -> error("unregistered path")
+            }
+            return request("PHOENIX", ports[2 + i], target, receivers[i].token)
+        }
+        fun checkPath(node: String): PhoenixRecovery.Proof = when (send(node)) {
+            Response.MATCH -> PhoenixRecovery.Proof.MATCH
+            Response.BODY_MISMATCH -> PhoenixRecovery.Proof.REJECTED
+            Response.STATUS_MISSING, Response.STATUS_REJECTED, Response.IO_FAILURE ->
+                PhoenixRecovery.Proof.UNREACHABLE
+            else -> PhoenixRecovery.Proof.UNKNOWN
+        }
+        fun tick() {
+            val round = checkNotNull(recovery.begin(epoch()))
+            val one = checkPath(round.active)
+            val two = checkPath(round.other)
+            recovery.finish(round, epoch(), one, two)
+            android.util.Log.i("PHOENIX_LAB", "sample=$one other=$two")
+        }
+        fun delivery(expected: String?) {
+            val before = receivers.map { it.hits.get() }
+            val path = recovery.path(epoch())
+            assertEquals(expected, path)
+            if (path != null) assertEquals(Response.MATCH, send(path))
+            assertEquals(before[0] + (if (expected == "a") 1 else 0), primary.hits.get())
+            assertEquals(before[1] + (if (expected == "b") 1 else 0), reserve.hits.get())
+        }
+        try {
+            cores.forEachIndexed { i, controller ->
+                val config = if (i < 2) servers[i] else String(clients[i - 2], Charsets.UTF_8)
+                controller.startLoop(config, 0)
+                assertTrue(controller.isRunning)
+            }
+            delivery(null)
+            tick()
+            delivery("a")
+            primary.responding = false
+            val outage = elapsed()
+            tick()
+            delivery(null)
+            Thread.sleep(1050)
+            tick()
+            delivery("b")
+            val recoveryMs = elapsed() - outage
+            primary.responding = true
+            tick()
+            delivery("b")
+            primary.responding = false
+            reserve.responding = false
+            tick()
+            delivery(null)
+            reserve.responding = true
+            tick()
+            delivery("b")
+            assertTrue(cores.all { it.isRunning })
+            recovery.stop()
+            delivery(null)
+            android.util.Log.i("PHOENIX_LAB", "recoveryMs=$recoveryMs sticky=true bothClosed=true resumed=true stopped=true")
+        } finally {
+            recovery.stop()
+            primary.responding = true
+            reserve.responding = true
+            cores.asReversed().forEach { if (it.isRunning) it.stopLoop() }
+            clients.forEach { it.fill(0) }
+        }
+        assertTrue(cores.none { it.isRunning })
+    }
+
     @Test
     fun distinctLocalCandidatesAndRejectedIdentity() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
@@ -235,6 +350,7 @@ class ShieldNativeCandidateTest {
                         runPair("RESERVE", reserve, userB, userB, true)
                         assertEquals(1, primary.hits.get())
                         assertEquals(1, reserve.hits.get())
+                        exerciseRecovery(primary, reserve, unused.localPort)
                         assertEquals(1, control.hits.get())
                     }
                 }
