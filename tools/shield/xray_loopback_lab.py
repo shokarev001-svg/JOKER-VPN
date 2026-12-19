@@ -352,8 +352,94 @@ class FixtureTests(unittest.TestCase):
         self.assertTrue(all(1024 <= p <= 65535 for p in ports))
 
 
+def membership_lab(binary):
+    """Only loopback peers. Use real ledger identities but synthetic test transport.
+    No live attributes from the profile are used as socket destinations.
+    """
+    import base64
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'activation'))
+    from server import Ledger, handler
+    from vpn_sync import desired_users
+
+    completed = []
+
+    def require(condition, label):
+        if not condition:
+            raise LabFailure("standby_outage", label)
+        completed.append(label)
+
+    def endpoint(host, start):
+        key = base64.urlsafe_b64encode(bytes(range(start, start + 32))).decode().rstrip("=")
+        return dict(host=host, port=443, network="tcp", security="reality", sni="lab.example",
+                    short_id="af", public_key=key, flow="")
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack, socket.socket() as unused:
+        root = Path(tmp)
+        now = int(time.time())
+        db = root / "test.sqlite3"
+        ledger = Ledger(db, lambda: now, endpoint("8.8.8.8", 0), standby=endpoint("1.1.1.1", 1))
+        token = secrets.token_hex(32)
+        before = ledger.status(token, ledger.issue(1))
+        with ThreadingHTTPServer((HOST, 0), handler(ledger)) as api:
+            worker = threading.Thread(target=api.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with contextlib.closing(http.client.HTTPConnection(*api.server_address, timeout=3)) as conn:
+                    conn.request("POST", "/v1/status", '{"include_profile":true}',
+                                 {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+                    response = conn.getresponse()
+                    data = json.loads(response.read(4097))
+                    require(response.status == 200 and data["expires_at"] == before["expires_at"]
+                            and data["vpn"]["host"] != data["standby"]["host"]
+                            and "id" not in data["standby"], "paired_response")
+            finally:
+                api.shutdown()
+                worker.join(3)
+        require(not worker.is_alive() and api.fileno() == -1, "api_closed")
+        identity = data["vpn"]["id"]
+        require(list(desired_users(db, now).values()) == [identity], "single_member")
+        unused.bind((HOST, 0))
+        dest = unused.getsockname()[1]
+        canaries = [stack.enter_context(Canary()) for _ in range(2)]
+        a, b, ca, cb, fresh = allocate_ports(5)
+
+        def node(name, port, credential, index):
+            return start(binary, root, name, server_config(port, credential, canaries[index].port), stack)
+
+        primary = node("main", a, identity, 0)
+        reserve = node("reserve", b, identity, 1)
+        start(binary, root, "first", client_config(ca, a, identity), stack)
+        require(request(ca, dest, canaries[0]), "primary_response")
+        stop(primary)
+        require(not request(ca, dest, canaries[0]), "primary_stopped")
+        start(binary, root, "second", client_config(cb, b, identity), stack)
+        require(request(cb, dest, canaries[1]), "standby_without_api")
+        require([c.count() for c in canaries] == [1, 1], "separate_destinations")
+        reopened = node("reopened", a, identity, 0)
+        require(request(ca, dest, canaries[0]), "main_restored")
+        require(ledger.transfer_membership(ledger.digest(token), ledger.digest(secrets.token_hex(32))),
+                "membership_transferred")
+        replacement, = desired_users(db, now).values()
+        require(replacement != identity, "new_identity")
+        # Explicit lab reprovisioning models a completed update on both hosts.
+        # This is not evidence of distributed synchronization or session cutoff.
+        stop(reserve)
+        stop(reopened)
+        node("rotated_main", a, replacement, 0)
+        node("rotated_standby", b, replacement, 1)
+        require(not request(ca, dest, canaries[0]), "old_main_rejected")
+        require(not request(cb, dest, canaries[1]), "old_standby_rejected")
+        start(binary, root, "fresh", client_config(fresh, b, replacement), stack)
+        require(request(fresh, dest, canaries[1]), "new_standby_accepted")
+        require([c.count() for c in canaries] == [2, 2], "no_unexpected_requests")
+        return dict(result="PASS", scope="loopback_vless_synthetic", cases=completed,
+                    android_routing=False, automatic_switch=False, production_sync=False)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--membership", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--xray", type=Path)
     parser.add_argument("--sha256")
@@ -374,7 +460,7 @@ def main():
                 digest.update(chunk)
         if not hmac.compare_digest(digest.hexdigest(), args.sha256):
             raise LabFailure("digest_mismatch", "executable")
-        report = run_lab(binary)
+        report = membership_lab(binary) if args.membership else run_lab(binary)
         report["binary_sha256"] = digest.hexdigest()
         print(json.dumps(report))
         return 0
