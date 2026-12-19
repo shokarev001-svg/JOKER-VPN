@@ -22,12 +22,25 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.joker.shield.AppRoutingPlan
+import com.v2ray.ang.joker.shield.LocalProbeWindow
 import com.v2ray.ang.joker.shield.ShieldLifecycleObserver
 import com.v2ray.ang.root.RootLanSharing
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.lang.ref.SoftReference
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import kotlin.coroutines.resume
 
 @SuppressLint("VpnServicePolicy")
 class CoreVpnService : VpnService(), ServiceControl {
@@ -147,6 +160,74 @@ class CoreVpnService : VpnService(), ServiceControl {
         observeShield(ShieldLifecycleObserver.Event.STOPPED)
         stopAllService(true)
     }
+
+    /** Called on the daemon's IO dispatcher, only after an unsuccessful delay test. */
+    internal suspend fun observeSubscriberPath(
+        network: Network, host: String, current: () -> Boolean
+    ): LocalProbeWindow.Observation {
+        val primary = LocalProbeWindow.address(host) ?: return LocalProbeWindow.Observation.INDETERMINATE
+        val origin = LocalProbeWindow.controlOrigin(BuildConfig.JOKER_ACTIVATION_URL, host)
+        return LocalProbeWindow.observe(
+            current, android.os.SystemClock::elapsedRealtime,
+            connect = {
+                probeSocket(network, current) { socket ->
+                    val target = InetSocketAddress(InetAddress.getByAddress(primary), 443)
+                    try {
+                        socket.connect(target, 3000)
+                        LocalProbeWindow.Connection.OPEN
+                    } catch (_: SocketTimeoutException) {
+                        LocalProbeWindow.Connection.TIMEOUT
+                    }
+                }
+            },
+            control = control@{
+                val (name, port) = origin ?: return@control false
+                val bytes = LocalProbeWindow.address(name) ?: return@control false
+                probeSocket(network, current) { socket ->
+                    socket.connect(InetSocketAddress(InetAddress.getByAddress(bytes), port), 1800)
+                    if (!current()) return@probeSocket LocalProbeWindow.Connection.ERROR
+                    val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                    (factory.createSocket(socket, name, port, true) as SSLSocket).use { tls ->
+                        tls.soTimeout = 2000
+                        tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+                        tls.startHandshake()
+                        LocalProbeWindow.Connection.OPEN
+                    }
+                } == LocalProbeWindow.Connection.OPEN
+            },
+            pause = { delay(1000L) }
+        )
+    }
+
+    // Cancellation closes a blocking connect/handshake. A bind error or outer
+    // deadline never counts as a TCP timeout. No traffic goes via the default route.
+    private suspend fun probeSocket(
+        network: Network, current: () -> Boolean, attempt: (Socket) -> LocalProbeWindow.Connection
+    ): LocalProbeWindow.Connection = withTimeoutOrNull(4500L) {
+        suspendCancellableCoroutine<LocalProbeWindow.Connection> { continuation ->
+            val outcome = try {
+                Socket(java.net.Proxy.NO_PROXY).use { socket ->
+                    continuation.invokeOnCancellation { runCatching { socket.close() } }
+                    if (!continuation.isActive || !current() || !protect(socket)) {
+                        LocalProbeWindow.Connection.ERROR
+                    } else {
+                        network.bindSocket(socket)
+                        if (continuation.isActive && current()) attempt(socket)
+                        else LocalProbeWindow.Connection.ERROR
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (continuation.isActive && current()) {
+                    LogUtil.w(AppConfig.TAG, "GLOBAL_SHIELD VPN subscriber path probe failed",
+                        IOException(e.javaClass.simpleName))
+                }
+                LocalProbeWindow.Connection.ERROR
+            }
+            continuation.resume(outcome)
+        }
+    } ?: LocalProbeWindow.Connection.ERROR
 
     override fun vpnProtect(socket: Int): Boolean {
         return protect(socket)

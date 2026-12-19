@@ -23,6 +23,8 @@ internal class UpstreamTracker<T : Any> {
 
     @Synchronized fun isCurrent(network: T): Boolean = current == network
 
+    @Synchronized fun snapshot(): Pair<T, Long>? = current?.let { it to generation }
+
     @Synchronized fun ticket(network: T): Long? = if (current == network) generation else null
 
     @Synchronized fun isCurrent(network: T, ticket: Long): Boolean =

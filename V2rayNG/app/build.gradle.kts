@@ -14,7 +14,7 @@ android {
         minSdk = 24
         targetSdk = 37
         versionCode = 758
-        versionName = "2.3.18"
+        versionName = "2.3.19"
 
         val fiveUserRouting = providers.gradleProperty("jokerFiveUserRouting").orElse("false").get()
         require(fiveUserRouting in listOf("true", "false"))
