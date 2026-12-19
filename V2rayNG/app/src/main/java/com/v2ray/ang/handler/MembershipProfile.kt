@@ -8,9 +8,9 @@ import java.util.UUID
 
 /** The small, versioned membership API format is never passed to the general importer. */
 internal object MembershipPayload {
-    data class Result(val membership: Membership, val profile: ProfileItem?)
+    class Result(val membership: Membership, val profile: ProfileItem?, val pair: StandbyPair? = null)
 
-    fun parse(text: String, requireProfile: Boolean, profileName: String): Result {
+    fun parse(text: String, requireProfile: Boolean, profileName: String, standbyKey: String = ""): Result {
         val body = JsonParser.parseString(text).asJsonObject
         val status = body.string("status")
         val days = body.number("remaining_days")
@@ -24,8 +24,18 @@ internal object MembershipPayload {
         if (status != "active") throw MembershipException(MembershipError.NOT_ACTIVE)
         val vpn = body.get("vpn")?.takeUnless { it.isJsonNull }?.asJsonObject
             ?: throw MembershipException(MembershipError.PROFILE_UNAVAILABLE)
-        require(vpn.number("schema") == 1L)
         val identity = vpn.string("id")
+        val profile = endpoint(vpn, identity, profileName)
+        val pair = if (standbyKey.isEmpty() || !body.has("standby")) null else {
+            val other = body.get("standby")
+            if (!other.isJsonObject) throw MembershipException(MembershipError.PROFILE_UNAVAILABLE)
+            StandbyPair.create(vpn, other.asJsonObject, now, expires, standbyKey, identity, profileName)
+        }
+        return Result(membership, profile, pair)
+    }
+
+    internal fun endpoint(vpn: JsonObject, identity: String, profileName: String): ProfileItem {
+        require(vpn.number("schema") == 1L)
         val uuid = UUID.fromString(identity)
         require(uuid.version() == 4 && uuid.toString() == identity)
         val host = vpn.string("host")
@@ -46,12 +56,12 @@ internal object MembershipPayload {
         val flow = vpn.string("flow")
         require(flow in setOf("", "xtls-rprx-vision"))
         require(profileName.isNotBlank() && profileName.length <= 100)
-        return Result(membership, ProfileItem(
+        return ProfileItem(
             configType = EConfigType.VLESS, remarks = profileName,
             server = host, serverPort = port.toString(), password = identity, method = "none",
             network = "tcp", security = "reality", sni = sni, fingerPrint = "firefox",
             publicKey = publicKey, shortId = shortId, flow = flow, insecure = false,
-        ))
+        )
     }
 
     private fun JsonObject.string(key: String): String {

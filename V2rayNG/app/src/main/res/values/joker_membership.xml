@@ -29,4 +29,8 @@
     <string name="joker_recovery_restore">Restore subscription</string>
     <string name="joker_recovery_transfer_warning">This transfers your subscription to this installation and revokes the previous access. Existing VPN sessions may remain connected temporarily.</string>
     <string name="joker_recovery_unavailable">Recovery unavailable. Refresh subscription status before trying again.</string>
+    <string name="joker_saved_primary">Next connection · Primary</string>
+    <string name="joker_saved_standby">Next connection · Standby</string>
+    <string name="joker_choose_standby">Choose saved standby</string>
+    <string name="joker_choose_primary">Choose primary</string>
 </resources>

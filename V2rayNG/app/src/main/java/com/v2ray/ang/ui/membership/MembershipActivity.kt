@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.R
 import com.v2ray.ang.handler.MembershipError
+import com.v2ray.ang.handler.SavedRoute
 import com.v2ray.ang.ui.base.BaseComponentActivity
 
 class MembershipActivity : BaseComponentActivity() {
@@ -103,7 +104,16 @@ private fun MembershipScreen(state: MembershipUiState, recoveryConfigured: Boole
                     }
                 }
             }
-            if (state.profileSaved && state.membership?.status == "active" && !state.loading) {
+            state.savedRoute?.let { active ->
+                Text(stringResource(if (active == SavedRoute.PRIMARY)
+                    R.string.joker_saved_primary else R.string.joker_saved_standby))
+                OutlinedButton(onClick = { onAction(MembershipAction.ChangeRoute(active)) },
+                    enabled = !state.loading, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(if (active == SavedRoute.PRIMARY)
+                        R.string.joker_choose_standby else R.string.joker_choose_primary))
+                }
+            }
+            if ((state.offlineChoice || state.profileSaved && state.membership?.status == "active") && !state.loading) {
                 Text(stringResource(R.string.joker_membership_profile_saved, profileName))
                 Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.joker_connect))

@@ -64,11 +64,43 @@ object MmkvManager {
     /** An installation-local profile GUID, deliberately unrelated to the secret VLESS UUID. */
     const val MEMBERSHIP_PROFILE_GUID = "f8748590b67a4f60a37f4281364f403a"
 
-    fun saveMembershipProfile(config: ProfileItem): String = withProfileIndexLock {
+    internal fun savedRoute(): SavedRoute? = withProfileIndexLock {
+        val raw = profileFullStorage.decodeString(MEMBERSHIP_PROFILE_GUID)
+        StandbyPair.read(raw, BuildConfig.JOKER_STANDBY_PUBLIC_KEY, System.currentTimeMillis() / 1000)?.route
+    }
+
+    internal fun changeSavedRoute(expected: SavedRoute): SavedRoute = withProfileIndexLock {
+        val guid = MEMBERSHIP_PROFILE_GUID
+        val raw = profileFullStorage.decodeString(guid)
+        val now = System.currentTimeMillis() / 1000
+        val pin = BuildConfig.JOKER_STANDBY_PUBLIC_KEY
+        val current = StandbyPair.read(raw, pin, now)
+        if (current == null || current.route != expected) throw MembershipException(MembershipError.PROFILE_UNAVAILABLE)
+        val next = current.change(expected)
+        val route = StandbyPair.read(next, pin, now)?.route ?: throw MembershipException(MembershipError.STORAGE)
+        requireStorageWrite(profileFullStorage.encode(guid, next), "Failed to update saved route")
+        route
+    }
+
+    internal fun forgetStandby() = withProfileIndexLock {
+        val guid = MEMBERSHIP_PROFILE_GUID
+        val raw = profileFullStorage.decodeString(guid) ?: return@withProfileIndexLock
+        val record = com.google.gson.JsonParser.parseString(raw).asJsonObject
+        if (record.remove(StandbyPair.FIELD) != null) {
+            requireStorageWrite(profileFullStorage.encode(guid, record.toString()), "Failed to remove saved route")
+        }
+    }
+
+    internal fun saveMembershipProfile(config: ProfileItem, pair: StandbyPair? = null): String = withProfileIndexLock {
         val guid = MEMBERSHIP_PROFILE_GUID
         val oldPayload = profileFullStorage.decodeString(guid)
-        val previous = decodeServerConfig(guid)
+        val previous = oldPayload?.let { JsonUtil.fromJsonSafe(it, ProfileItem::class.java) }
         val profile = config.copy(subscriptionId = previous?.subscriptionId.orEmpty())
+        val route = if (pair != null && previous?.password == profile.password &&
+            StandbyPair.read(oldPayload, BuildConfig.JOKER_STANDBY_PUBLIC_KEY,
+                System.currentTimeMillis() / 1000)?.route == SavedRoute.STANDBY) SavedRoute.STANDBY
+            else SavedRoute.PRIMARY
+        val encoded = pair?.encode(profile, route) ?: JsonUtil.toJson(profile)
         val indexKey = serverListKey(profile.subscriptionId)
         val oldIndex = mainStorage.decodeString(indexKey)
         val index = decodeServerList(profile.subscriptionId).apply {
@@ -76,7 +108,7 @@ object MmkvManager {
         }
         commitMembershipProfile(
             savePayload = {
-                requireStorageWrite(profileFullStorage.encode(guid, JsonUtil.toJson(profile)), "Failed to save membership profile")
+                requireStorageWrite(profileFullStorage.encode(guid, encoded), "Failed to save membership profile")
             },
             saveIndex = {
                 requireStorageWrite(persistServerList(index, profile.subscriptionId), "Failed to publish membership profile")
@@ -323,6 +355,9 @@ object MmkvManager {
         val json = profileFullStorage.decodeString(guid)
         if (json.isNullOrBlank()) {
             return null
+        }
+        if (guid == MEMBERSHIP_PROFILE_GUID) {
+            return StandbyPair.resolve(json, BuildConfig.JOKER_STANDBY_PUBLIC_KEY, System.currentTimeMillis() / 1000)
         }
         return JsonUtil.fromJsonSafe(json, ProfileItem::class.java)
     }

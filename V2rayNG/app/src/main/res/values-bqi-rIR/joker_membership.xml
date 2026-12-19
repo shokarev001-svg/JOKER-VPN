@@ -21,4 +21,8 @@
     <string name="joker_membership_profile_unavailable">نمایه VPN هنوز آماده نی. بعداً دوباره تلاش کنین.</string>
     <string name="joker_membership_profile_inactive">سی اضافه کردن نمایه، اشتراک فعال لازمه.</string>
     <string name="joker_membership_profile_storage">نمایه ذخیره نبو. یکم فضای ذخیره‌سازی خالی کنین و دوباره تلاش کنین.</string>
+    <string name="joker_saved_primary">وصل بوئدی · سرور اصلی</string>
+    <string name="joker_saved_standby">وصل بوئدی · سرور پشتیبون</string>
+    <string name="joker_choose_standby">سرور پشتیبون ذخیره وابیڌه ن انتخاب کن</string>
+    <string name="joker_choose_primary">سرور اصلی ن انتخاب کن</string>
 </resources>

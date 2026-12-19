@@ -29,4 +29,8 @@
     <string name="joker_recovery_restore">Восстановить подписку</string>
     <string name="joker_recovery_transfer_warning">Подписка будет перенесена в эту установку, а прежний доступ аннулирован. Действующие VPN-соединения могут временно сохраняться.</string>
     <string name="joker_recovery_unavailable">Восстановление недоступно. Обновите статус подписки перед повторной попыткой.</string>
+    <string name="joker_saved_primary">Следующее подключение · Основной сервер</string>
+    <string name="joker_saved_standby">Следующее подключение · Резервный сервер</string>
+    <string name="joker_choose_standby">Выбрать сохранённый резерв</string>
+    <string name="joker_choose_primary">Выбрать основной сервер</string>
 </resources>

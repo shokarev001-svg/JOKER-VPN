@@ -21,4 +21,8 @@
     <string name="joker_membership_profile_unavailable">Cấu hình VPN chưa sẵn sàng. Vui lòng thử lại sau.</string>
     <string name="joker_membership_profile_inactive">Cần có gói dịch vụ đang hoạt động để thêm cấu hình VPN.</string>
     <string name="joker_membership_profile_storage">Không thể lưu cấu hình. Hãy giải phóng bộ nhớ rồi thử lại.</string>
+    <string name="joker_saved_primary">Kết nối tiếp theo · Máy chủ chính</string>
+    <string name="joker_saved_standby">Kết nối tiếp theo · Máy chủ dự phòng</string>
+    <string name="joker_choose_standby">Chọn máy chủ dự phòng đã lưu</string>
+    <string name="joker_choose_primary">Chọn máy chủ chính</string>
 </resources>

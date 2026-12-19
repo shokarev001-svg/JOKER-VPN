@@ -63,10 +63,17 @@ def validate_endpoint(value):
 
 
 class Ledger:
-    def __init__(self, path, clock=time.time, endpoint=None, self_recovery_enabled=False):
+    def __init__(self, path, clock=time.time, endpoint=None, self_recovery_enabled=False, standby=None):
         self.path, self.clock = str(path), clock
         self.self_recovery_enabled = self_recovery_enabled
         self.endpoint = validate_endpoint(endpoint) if endpoint is not None else None
+        self.standby = validate_endpoint(standby) if standby is not None else None
+        if self.standby is not None:
+            if (self.endpoint is None or self.endpoint['host'] == self.standby['host']
+                    or self.endpoint['public_key'] == self.standby['public_key']
+                    or any(e['port'] != 443 or ipaddress.IPv4Address(e['host']).is_multicast
+                           for e in (self.endpoint, self.standby))):
+                raise ValueError('Expected distinct public TCP 443 nodes with separate keys')
         with self.connect() as db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS members (
@@ -253,6 +260,10 @@ class Ledger:
                     if identity.version != 4 or str(identity) != credential[0]:
                         raise ProfileUnavailable()
                     result['vpn'] = dict(self.endpoint, schema=1, id=str(identity))
+                    if self.standby is not None:
+                        # Same active member on both nodes. Never distribute another
+                        # credential, an API origin, or a general-purpose routing config.
+                        result['standby'] = dict(self.standby, schema=1)
             return result
 
 
@@ -330,6 +341,7 @@ def main():
     serve.add_argument('--port', type=int, default=8088)
     serve.add_argument('--enable-self-recovery', action='store_true', help='Staging only until recovery acceptance gates pass')
     serve.add_argument('--endpoint', default='/etc/joker-activation/vpn-endpoint.json')
+    serve.add_argument('--standby-endpoint', help='Optional public parameters of a separately provisioned node')
     args = parser.parse_args()
     if args.command in ('rotate-profile', 'transfer-membership'):
         # Refuse to create an empty ledger or run migrations for an admin operation.
@@ -361,7 +373,10 @@ def main():
     endpoint = None
     if args.command == 'serve' and Path(args.endpoint).exists():
         endpoint = json.loads(Path(args.endpoint).read_text())
-    ledger = Ledger(args.database, endpoint=endpoint,
+    standby = None
+    if args.command == 'serve' and args.standby_endpoint:
+        standby = json.loads(Path(args.standby_endpoint).read_text())
+    ledger = Ledger(args.database, endpoint=endpoint, standby=standby,
                     self_recovery_enabled=getattr(args, 'enable_self_recovery', False))
     if args.command == 'issue':
         print(ledger.issue(args.days, args.valid_days))

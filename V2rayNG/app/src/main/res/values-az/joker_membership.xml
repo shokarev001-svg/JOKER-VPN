@@ -21,4 +21,8 @@
     <string name="joker_membership_profile_unavailable">VPN profili hələ hazır deyil. Daha sonra yenidən cəhd edin.</string>
     <string name="joker_membership_profile_inactive">Profil əlavə etmək üçün aktiv abunəlik lazımdır.</string>
     <string name="joker_membership_profile_storage">Profil saxlanılmadı. Yaddaşda yer boşaldın və yenidən cəhd edin.</string>
+    <string name="joker_saved_primary">Növbəti bağlantı · Əsas server</string>
+    <string name="joker_saved_standby">Növbəti bağlantı · Ehtiyat server</string>
+    <string name="joker_choose_standby">Saxlanmış ehtiyat serveri seç</string>
+    <string name="joker_choose_primary">Əsas serveri seç</string>
 </resources>

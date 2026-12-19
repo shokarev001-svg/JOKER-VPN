@@ -21,4 +21,8 @@
     <string name="joker_membership_profile_unavailable">ملف VPN غير جاهز بعد. حاول لاحقًا.</string>
     <string name="joker_membership_profile_inactive">يلزم اشتراك نشط لإضافة ملف VPN.</string>
     <string name="joker_membership_profile_storage">تعذر حفظ الملف. أفرغ بعض مساحة التخزين وحاول مجددًا.</string>
+    <string name="joker_saved_primary">الاتصال التالي · الخادم الأساسي</string>
+    <string name="joker_saved_standby">الاتصال التالي · الخادم الاحتياطي</string>
+    <string name="joker_choose_standby">اختيار الخادم الاحتياطي المحفوظ</string>
+    <string name="joker_choose_primary">اختيار الخادم الأساسي</string>
 </resources>

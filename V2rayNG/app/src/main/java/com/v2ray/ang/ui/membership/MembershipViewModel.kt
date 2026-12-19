@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.handler.Membership
 import com.v2ray.ang.handler.MembershipError
+import com.v2ray.ang.handler.SavedRoute
 import com.v2ray.ang.handler.MembershipException
 import com.v2ray.ang.handler.MembershipRepository
 import com.v2ray.ang.handler.MembershipSource
@@ -25,6 +26,8 @@ data class MembershipUiState(
     val error: MembershipError? = null,
     val profileSaved: Boolean = false,
     val recoveryCode: RecoverySecret? = null,
+    val savedRoute: SavedRoute? = null,
+    val offlineChoice: Boolean = false,
 )
 
 sealed interface MembershipAction {
@@ -32,6 +35,7 @@ sealed interface MembershipAction {
     data class RefreshProfile(val name: String) : MembershipAction
     data class Redeem(val key: String, val profileName: String? = null) : MembershipAction
     data class PrepareProfile(val name: String) : MembershipAction
+    data class ChangeRoute(val expected: SavedRoute) : MembershipAction
     data object IssueRecovery : MembershipAction
     data object HideRecovery : MembershipAction
     class Recover(val code: String, val name: String) : MembershipAction
@@ -64,6 +68,21 @@ class MembershipController(private val source: MembershipSource, private val sco
         }
         if (action is MembershipAction.PrepareProfile && (action.name.isBlank() || action.name.length > 100)) {
             mutableState.value = state.value.copy(error = MembershipError.PROFILE_UNAVAILABLE, profileSaved = false)
+            return
+        }
+        if (action is MembershipAction.ChangeRoute) {
+            val previous = state.value
+            if (previous.savedRoute != action.expected) return
+            mutableState.value = MembershipUiState(true, loading = true)
+            scope.launch {
+                try {
+                    val route = source.changeSavedRoute(action.expected)
+                    mutableState.value = MembershipUiState(true, membership = previous.membership,
+                        savedRoute = route, offlineChoice = true)
+                } catch (error: MembershipException) {
+                    mutableState.value = MembershipUiState(true, error = error.reason)
+                }
+            }
             return
         }
         val redemption = action as? MembershipAction.Redeem
@@ -105,8 +124,18 @@ class MembershipController(private val source: MembershipSource, private val sco
             } catch (error: MembershipException) {
                 mutableState.value = MembershipUiState(true, error = error.reason)
             }
+            showSavedRoute()
         }
     }
+
+    private suspend fun showSavedRoute() {
+        val settled = state.value
+        if (settled.error == MembershipError.NOT_ACTIVE || settled.error == MembershipError.STORAGE ||
+            (settled.membership != null && settled.membership.status != "active")) return
+        val route = source.savedRoute() ?: return
+        mutableState.compareAndSet(settled, settled.copy(savedRoute = route))
+    }
+
     private fun onRecovery(action: MembershipAction) {
         val previous = state.value.copy(recoveryCode = null)
         if (!recoveryConfigured) {
