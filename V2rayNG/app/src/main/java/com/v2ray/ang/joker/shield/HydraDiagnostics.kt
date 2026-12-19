@@ -8,6 +8,7 @@ package com.v2ray.ang.joker.shield
  */
 class HydraDiagnostics {
     private val learner = AiCore()
+    private var lastAcceptedFinishMs = -1L
 
     data class Report(
         val finding: Sentinel.Finding,
@@ -41,11 +42,17 @@ class HydraDiagnostics {
         if (confirmed == AiCore.Diagnosis.UNKNOWN) return false
         if ((finding == Sentinel.Finding.HEALTHY) != (confirmed == AiCore.Diagnosis.HEALTHY))
             return false
-        return learner.learnConfirmed(sequence, snapshot.observation, confirmed)
+        if (snapshot.startedMs <= lastAcceptedFinishMs) return false
+        val accepted = learner.learnConfirmed(sequence, snapshot.observation, confirmed)
+        if (accepted) lastAcceptedFinishMs = snapshot.finishedMs
+        return accepted
     }
 
     @Synchronized
-    fun reset() = learner.reset()
+    fun reset() {
+        learner.reset()
+        lastAcceptedFinishMs = -1L
+    }
 
     private fun eligible(snapshot: Sentinel.Snapshot, finding: Sentinel.Finding): Boolean {
         if (finding !in setOf(Sentinel.Finding.HEALTHY,
