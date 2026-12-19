@@ -44,6 +44,17 @@ class HydraDiagnosticsTest {
         assertEquals(0, diagnostics.assess(snapshot, 200).estimate.samples)
     }
 
+    @Test fun overlappingWindowsCannotInflateSampleCount() {
+        val diagnostics = HydraDiagnostics()
+        assertTrue(diagnostics.recordIndependentDiagnosis(0, snapshot, 200, Diagnosis.SERVER))
+        assertFalse(diagnostics.recordIndependentDiagnosis(1, snapshot, 200, Diagnosis.SERVER))
+        val overlapping = snapshot.copy(startedMs = 150, finishedMs = 250)
+        assertFalse(diagnostics.recordIndependentDiagnosis(2, overlapping, 250, Diagnosis.SERVER))
+        val distinct = snapshot.copy(startedMs = 201, finishedMs = 300)
+        assertTrue(diagnostics.recordIndependentDiagnosis(3, distinct, 300, Diagnosis.SERVER))
+        assertEquals(2, diagnostics.assess(distinct, 300).estimate.samples)
+    }
+
     @Test fun oldEvidenceCannotProduceAdvisoryEstimate() {
         val diagnostics = HydraDiagnostics()
         repeat(12) { i ->
