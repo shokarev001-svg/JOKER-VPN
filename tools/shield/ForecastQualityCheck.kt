@@ -52,5 +52,22 @@ fun main() {
     })
     check(multiple.observedPressure == 10 && multiple.missedPressure == 0 &&
         multiple.pressureEvidence == ForecastQuality.PressureEvidence.OBSERVED_WITHOUT_MISSES); checks++
+    val later = pairs.map { it.copy(issuedAtMs = it.issuedAtMs + 5_000_000,
+        measuredAtMs = it.measuredAtMs + 5_000_000) }
+    val calibration = ForecastQuality.assessCalibration(pairs, later)
+    check(calibration?.proposedOffset == 2 && calibration.originalMae == 2.0 &&
+        calibration.adjustedMae == 0.0); checks++
+    check(ForecastQuality.assessCalibration(pairs, pairs) == null); checks++
+    check(ForecastQuality.assessCalibration(pairs.take(19), later) == null); checks++
+    check(ForecastQuality.assessCalibration(pairs, later.map { it.copy(predicted = 60) }) == null); checks++
+    check(ForecastQuality.assessCalibration(pairs.map { it.copy(predicted = 60) }, later) == null); checks++
+    val capped = ForecastQuality.assessCalibration(pairs.map { it.copy(predicted = 45) },
+        later.map { it.copy(predicted = 55) })
+    check(capped?.proposedOffset == 5); checks++
+    val negative = ForecastQuality.assessCalibration(pairs.map { it.copy(predicted = 63) },
+        later.map { it.copy(predicted = 63) })
+    check(negative?.proposedOffset == -3); checks++
+    val falseWarningHoldout = later.dropLast(1) + later.last().copy(actual = 79, predicted = 79)
+    check(ForecastQuality.assessCalibration(pairs, falseWarningHoldout) == null); checks++
     println("ForecastQuality: $checks scenarios passed")
 }
