@@ -76,7 +76,7 @@ fun main() {
         measuredAtMs = it.measuredAtMs + 640_000) }
     check(ForecastQuality.assessCalibration(pairs, exactGap)?.proposedOffset == 2); checks++
     val shifted = later.mapIndexed { i, p ->
-        p.copy(predicted = if (i < 15) 50 else 60)
+        p.copy(predicted = if (i < 14) 50 else 60)
     }
     check(ForecastQuality.assessCalibration(pairs.map { it.copy(predicted = 55) }, shifted) == null); checks++
     val stable = later.mapIndexed { i, p ->
