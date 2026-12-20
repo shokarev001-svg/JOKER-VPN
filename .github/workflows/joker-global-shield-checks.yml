@@ -150,6 +150,8 @@ jobs:
           out="$(mktemp -d)"
           javac --release 8 -d "$out" V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ConfigEnvelopeRecord.java tools/shield/ConfigEnvelopeRecordCheck.java
           java -cp "$out" com.v2ray.ang.joker.shield.ConfigEnvelopeRecordCheck
+      - name: Verify local resource sampler
+        run: python3 tools/shield/local_resource_sample.py --self-test
       - name: Verify AI CORE forecast quality evaluation
         shell: bash
         run: |
