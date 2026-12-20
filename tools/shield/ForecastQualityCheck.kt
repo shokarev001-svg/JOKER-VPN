@@ -43,5 +43,14 @@ fun main() {
     check(falseAlarm.observedPressure == 0 && falseAlarm.missedPressure == 0 && falseAlarm.falseWarnings == 1); checks++
     val borderline = ForecastQuality.evaluate(pairs.dropLast(1) + pairs.last().copy(actual = 80, predicted = 80))
     check(borderline.falseWarnings == 0); checks++
+    check(quiet.pressureEvidence == ForecastQuality.PressureEvidence.NO_EVENTS); checks++
+    check(missed.pressureEvidence == ForecastQuality.PressureEvidence.MISSED_EVENTS); checks++
+    check(warned.pressureEvidence == ForecastQuality.PressureEvidence.OBSERVED_WITHOUT_MISSES); checks++
+    check(ForecastQuality.evaluate(emptyList()).pressureEvidence == ForecastQuality.PressureEvidence.NOT_EVALUATED); checks++
+    val multiple = ForecastQuality.evaluate(pairs.mapIndexed { i, p ->
+        if (i % 2 == 0) p.copy(actual = 90, predicted = 85) else p
+    })
+    check(multiple.observedPressure == 10 && multiple.missedPressure == 0 &&
+        multiple.pressureEvidence == ForecastQuality.PressureEvidence.OBSERVED_WITHOUT_MISSES); checks++
     println("ForecastQuality: $checks scenarios passed")
 }
