@@ -25,6 +25,33 @@ internal object ForecastQuality {
                 else -> PressureEvidence.OBSERVED_WITHOUT_MISSES
             }
     }
+    data class Calibration(val proposedOffset: Int, val originalMae: Double,
+                           val adjustedMae: Double)
+
+    /**
+     * Offline experiment only. Fit a bounded bias on earlier samples and
+     * compare on a strictly later holdout. Never applies the offset at runtime.
+     */
+    fun assessCalibration(training: List<Pairing>, holdout: List<Pairing>): Calibration? {
+        if (evaluate(training).state == State.INSUFFICIENT) return null
+        val original = evaluate(holdout)
+        if (original.state == State.INSUFFICIENT ||
+            training.last().measuredAtMs >= holdout.first().issuedAtMs) return null
+        val errors = training.map { it.actual - it.predicted }.sorted()
+        val offset = ((errors[(errors.size - 1) / 2] + errors[errors.size / 2]) / 2)
+            .coerceIn(-5, 5)
+        if (offset == 0) return null
+        val adjusted = evaluate(holdout.map {
+            it.copy(predicted = (it.predicted + offset).coerceIn(0, 100))
+        })
+        val oldMae = original.forecastMae ?: return null
+        val newMae = adjusted.forecastMae ?: return null
+        if (adjusted.state != State.ADVISORY_ONLY || oldMae - newMae < 1.0 ||
+            adjusted.falseWarnings > original.falseWarnings ||
+            adjusted.missedPressure > original.missedPressure) return null
+        return Calibration(offset, oldMae, newMae)
+    }
+
     private const val HORIZON = 180_000L
     private const val MIN_SAMPLES = 20
 
