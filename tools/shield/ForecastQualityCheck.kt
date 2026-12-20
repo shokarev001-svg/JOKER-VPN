@@ -133,5 +133,25 @@ fun main() {
     check(streams.quality(reserve, cpu).state == insufficient &&
         streams.quality(primary, memory).state == insufficient &&
         streams.quality(reserve, memory).state == insufficient); checks++
+    check(streams.calibration(primary, cpu, 5_000_000) == null); checks++
+    for (i in 20..39) {
+        val time = i * 240000L
+        check(streams.begin(primary, cpu, time, 40, 58))
+        check(streams.observe(primary, cpu, time + 180000, 60))
+    }
+    val lastTime = 39 * 240000L + 180000L
+    check(streams.calibration(primary, cpu, lastTime)?.proposedOffset == 2); checks++
+    check(streams.calibration(primary, cpu, lastTime - 1) == null); checks++
+    check(streams.calibration(primary, cpu, lastTime + 900001) == null); checks++
+    check(streams.calibration(primary, cpu, lastTime + 900000)?.proposedOffset == 2); checks++
+    check(streams.calibration(reserve, cpu, lastTime) == null); checks++
+    check(streams.calibration(primary, memory, lastTime) == null); checks++
+    val sparse = ForecastQuality.ResourceJournals()
+    repeat(40) { i ->
+        val time = i * 1_200_000L
+        check(sparse.begin(primary, cpu, time, 40, 58))
+        check(sparse.observe(primary, cpu, time + 180000, 60))
+    }
+    check(sparse.calibration(primary, cpu, 39 * 1_200_000L + 180000L) == null); checks++
     println("ForecastQuality: $checks scenarios passed")
 }
