@@ -1,0 +1,22 @@
+name: HYDRA Kotlin smoke
+on:
+  pull_request:
+    paths:
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
+      - 'tools/shield/HydraKotlinSmoke.kt'
+      - 'tools/shield/check_hydra_kotlin.sh'
+      - '.github/workflows/hydra-kotlin-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Compile and test HYDRA Kotlin
+        run: |
+          java -version
+          kotlinc -version
+          bash tools/shield/check_hydra_kotlin.sh
