@@ -42,15 +42,53 @@ jobs:
           TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
           curl --fail --location --retry 3 "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar" --output V2rayNG/app/libs/libv2ray.aar
           test -s V2rayNG/app/libs/libv2ray.aar
-      - name: Compile, test and assemble local debug APK
+      - name: Prepare isolated lab identity
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("V2rayNG/app/build.gradle.kts")
+          text = p.read_text()
+          old = 'applicationId = "com.joker.vpn"'
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, 'applicationId = "com.joker.vpn.blackshield.lab"'))
+          p = Path("V2rayNG/app/src/main/AndroidManifest.xml")
+          text = p.read_text()
+          old = 'android:allowBackup="true"'
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, 'android:allowBackup="false"'))
+          p = Path("V2rayNG/app/src/main/res/xml/shortcuts.xml")
+          text = p.read_text()
+          old = 'android:targetPackage="com.v2ray.ang"'
+          assert old in text
+          p.write_text(text.replace(old, 'android:targetPackage="com.joker.vpn.blackshield.lab"'))
+          PY
+      - name: Compile, test and assemble isolated laboratory APK
         working-directory: V2rayNG
         run: |
           chmod +x gradlew
-          ./gradlew :app:compilePlaystoreDebugKotlin :app:testPlaystoreDebugUnitTest :app:assemblePlaystoreDebug --no-daemon
-      - name: Confirm APK exists without publishing it
+          ./gradlew :app:compilePlaystoreDebugKotlin :app:testPlaystoreDebugUnitTest :app:assemblePlaystoreRelease --no-daemon
+      - name: Verify isolated unsigned APK identity
         run: |
-          set -eu
-          apk=$(find V2rayNG/app/build/outputs/apk/playstore/debug -name '*arm64-v8a.apk' -print -quit)
+          set -euo pipefail
+          apk=$(find V2rayNG/app/build/outputs/apk/playstore/release -name '*arm64-v8a.apk' -print -quit)
           test -n "$apk"
           test -s "$apk"
-          echo "Local debug assembly exists; not distributed."
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" > "$RUNNER_TEMP/lab-badging.txt"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > "$RUNNER_TEMP/lab-manifest.xml"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root = ET.parse(Path(os.environ["RUNNER_TEMP"]) / "lab-manifest.xml").getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          package = "com.joker.vpn.blackshield.lab"
+          assert root.get("package") == package
+          assert not root.get(android + "sharedUserId")
+          app = root.find("application")
+          assert app is not None and app.get(android + "allowBackup") == "false"
+          assert app.get(android + "debuggable") != "true"
+          providers = [p.get(android + "authorities") for p in app.findall("provider")]
+          assert len(providers) == 2 and set(providers) == {package + ".cache", package + ".androidx-startup"}
+          print("Lab package and provider isolation verified.")
+          PY
+          echo "No production signing, upload or distribution."
