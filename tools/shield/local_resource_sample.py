@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Read-only Linux resource sampler. No network, identifiers, or traffic data."""
+import argparse
+import json
+from pathlib import Path
+import time
+import unittest
+
+
+def cpu_counters(text):
+    fields = text.splitlines()[0].split()
+    if fields[0] != "cpu" or len(fields) < 9:
+        raise ValueError("aggregate CPU counters unavailable")
+    values = [int(x) for x in fields[1:9]]
+    if any(x < 0 for x in values):
+        raise ValueError("negative CPU counter")
+    # Guest counters are already included in user/nice.
+    return tuple(values)
+
+
+def cpu_percent(before, after):
+    delta = [b - a for a, b in zip(before, after)]
+    total = sum(delta)
+    if any(x < 0 for x in delta) or total <= 0:
+        raise ValueError("CPU counters reset or did not advance")
+    idle = delta[3] + delta[4]
+    return round(100 * (total - idle) / total)
+
+
+def memory_percent(text):
+    values = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key in ("MemTotal", "MemAvailable"):
+            parts = value.split()
+            if key in values or len(parts) != 2 or parts[1] != "kB":
+                raise ValueError("invalid memory counter")
+            values[key] = int(parts[0])
+    total, available = values["MemTotal"], values["MemAvailable"]
+    if total <= 0 or not 0 <= available <= total:
+        raise ValueError("invalid available memory")
+    return round(100 * (total - available) / total)
+
+
+def sample():
+    stat = Path("/proc/stat")
+    before = cpu_counters(stat.read_text())
+    time.sleep(1)
+    after = cpu_counters(stat.read_text())
+    memory = memory_percent(Path("/proc/meminfo").read_text())
+    return {"schema": 1, "monotonic_ms": time.monotonic_ns() // 1_000_000,
+            "cpu_percent": cpu_percent(before, after), "memory_percent": memory}
+
+
+class SampleTests(unittest.TestCase):
+    def test_cpu(self):
+        before = cpu_counters("cpu 100 0 20 1000 5 0 0 0 10 0")
+        after = cpu_counters("cpu 130 0 20 1070 5 0 0 0 20 0")
+        self.assertEqual(cpu_percent(before, after), 30)
+
+    def test_reset(self):
+        before = (10,) * 8
+        with self.assertRaises(ValueError):
+            cpu_percent(before, (9,) * 8)
+        with self.assertRaises(ValueError):
+            cpu_percent(before, before)
+
+    def test_memory(self):
+        self.assertEqual(memory_percent("MemTotal: 1000 kB\nMemAvailable: 250 kB"), 75)
+        self.assertEqual(memory_percent("MemTotal: 1000 kB\nMemAvailable: 1000 kB"), 0)
+
+    def test_bad_memory(self):
+        for text in ("MemTotal: 0 kB\nMemAvailable: 0 kB",
+                     "MemTotal: 100 kB\nMemAvailable: 101 kB",
+                     "MemTotal: 100 kB\nMemAvailable: -1 kB",
+                     "MemTotal: 100 MB\nMemAvailable: 10 kB"):
+            with self.assertRaises(ValueError):
+                memory_percent(text)
+        with self.assertRaises(KeyError):
+            memory_percent("MemTotal: 100 kB")
+        with self.assertRaises(ValueError):
+            memory_percent("MemTotal: 100 kB\nMemTotal: 200 kB\nMemAvailable: 10 kB")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        result = unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(SampleTests))
+        return 0 if result.wasSuccessful() else 1
+    try:
+        print(json.dumps(sample(), sort_keys=True))
+    except (OSError, ValueError, KeyError, IndexError):
+        print(json.dumps({"schema": 1, "error": "resource_sample_unavailable"}))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
