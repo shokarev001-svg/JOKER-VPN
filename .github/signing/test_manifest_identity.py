@@ -1,6 +1,6 @@
 import unittest
 
-from manifest_identity import ANDROID, PACKAGE, verify_manifest
+from manifest_identity import ANDROID, EXPECTED_AUTHORITIES, PACKAGE, verify_manifest
 
 
 def manifest(authorities=None, package=PACKAGE, extra=""):
@@ -10,21 +10,24 @@ def manifest(authorities=None, package=PACKAGE, extra=""):
             f'<application>{provider}</application></manifest>')
 
 
+GOOD = ";".join(sorted(EXPECTED_AUTHORITIES))
+
+
 class ManifestIdentityTests(unittest.TestCase):
-    def test_accepts_unique_package_scoped_authorities(self):
-        self.assertEqual(verify_manifest(manifest(
-            PACKAGE + ".files;" + PACKAGE + ".preferences")), 2)
+    def test_accepts_exact_reviewed_authorities(self):
+        self.assertEqual(verify_manifest(manifest(GOOD)), 2)
 
     def test_rejects_wrong_package_and_shared_user(self):
-        for text in (manifest(PACKAGE + ".files", package="com.fake.vpn"),
-                     manifest(PACKAGE + ".files", extra='android:sharedUserId="legacy"')):
+        for text in (manifest(GOOD, package="com.fake.vpn"),
+                     manifest(GOOD, extra='android:sharedUserId="legacy"')):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 verify_manifest(text)
 
-    def test_rejects_missing_empty_duplicate_or_legacy_authority(self):
-        for authorities in (None, "", PACKAGE + ".files;",
-                            PACKAGE + ".files;" + PACKAGE + ".files",
-                            "com.joker.vpn.preview.files", "com.v2ray.ang.files"):
+    def test_rejects_missing_empty_duplicate_legacy_or_unreviewed_authority(self):
+        first = sorted(EXPECTED_AUTHORITIES)[0]
+        for authorities in (None, "", first + ";", first + ";" + first,
+                            "com.joker.vpn.preview.files", "com.v2ray.ang.files",
+                            GOOD + ";" + PACKAGE + ".unreviewed"):
             with self.subTest(authorities=authorities), self.assertRaises(ValueError):
                 verify_manifest(manifest(authorities))
 
