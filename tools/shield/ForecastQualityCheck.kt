@@ -153,5 +153,29 @@ fun main() {
         check(sparse.observe(primary, cpu, time + 180000, 60))
     }
     check(sparse.calibration(primary, cpu, 39 * 1_200_000L + 180000L) == null); checks++
+    // Offline end-to-end replay using the actual capacity estimator.
+    val replay = ForecastQuality.ResourceJournals()
+    repeat(20) { i ->
+        val start = i * 480000L
+        val samples = List(5) { j ->
+            CapacityAdvisor.Sample(start + j * 60000L, 30 + j * 5, 40)
+        }
+        val issued = samples.last().timeMs
+        val prediction = CapacityAdvisor.assess(issued, samples)
+        check(prediction.projectedCpu == 60 && prediction.projectedMemory == 40)
+        check(replay.begin(primary, cpu, issued, samples.last().cpuPercent,
+            requireNotNull(prediction.projectedCpu)))
+        check(replay.begin(primary, memory, issued, samples.last().memoryPercent,
+            requireNotNull(prediction.projectedMemory)))
+        check(replay.observe(primary, cpu, issued + 180000L, 65))
+        check(replay.observe(primary, memory, issued + 180000L, 40))
+    }
+    val replayCpu = replay.quality(primary, cpu)
+    check(replayCpu.state == ForecastQuality.State.ADVISORY_ONLY &&
+        replayCpu.forecastMae == 5.0 && replayCpu.baselineMae == 15.0); checks++
+    val replayMemory = replay.quality(primary, memory)
+    check(replayMemory.state == below && replayMemory.forecastMae == 0.0 &&
+        replayMemory.baselineMae == 0.0); checks++
+    check(replay.quality(reserve, cpu).state == insufficient); checks++
     println("ForecastQuality: $checks scenarios passed")
 }
