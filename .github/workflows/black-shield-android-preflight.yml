@@ -1,0 +1,244 @@
+name: BLACK SHIELD Android build preflight
+on:
+  pull_request:
+    paths:
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
+      - 'V2rayNG/app/src/test/**'
+      - 'V2rayNG/app/src/androidTest/**'
+      - '.github/workflows/black-shield-android-preflight.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      JOKER_ACTIVATION_URL: ""
+      JOKER_SUPPORT_ENABLED: "false"
+      ORG_GRADLE_PROJECT_jokerSelfRecovery: "false"
+      ORG_GRADLE_PROJECT_jokerFiveUserRouting: "true"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Prepare native dependencies
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -R libs/. V2rayNG/app/libs/
+          TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
+          curl --fail --location --retry 3 "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar" --output V2rayNG/app/libs/libv2ray.aar
+          test -s V2rayNG/app/libs/libv2ray.aar
+      - name: Prepare isolated lab identity
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("V2rayNG/app/build.gradle.kts")
+          text = p.read_text()
+          old = 'applicationId = "com.joker.vpn"'
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, 'applicationId = "com.joker.vpn.blackshield.lab"'))
+          p = Path("V2rayNG/app/src/main/AndroidManifest.xml")
+          text = p.read_text()
+          old = 'android:allowBackup="true"'
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, 'android:allowBackup="false"'))
+          p = Path("V2rayNG/app/src/main/res/xml/shortcuts.xml")
+          text = p.read_text()
+          old = 'android:targetPackage="com.v2ray.ang"'
+          assert old in text
+          p.write_text(text.replace(old, 'android:targetPackage="com.joker.vpn.blackshield.lab"'))
+          PY
+      - name: Compile, test and assemble isolated laboratory APK
+        working-directory: V2rayNG
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:compilePlaystoreDebugKotlin :app:testPlaystoreDebugUnitTest :app:assemblePlaystoreRelease --no-daemon
+      - name: Verify five-user routing is compiled into both candidates
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          build_configs = list(Path("V2rayNG/app/build/generated").rglob("BuildConfig.java"))
+          assert build_configs, "no generated BuildConfig.java files found"
+          expected = "JOKER_FIVE_USER_ROUTING = true"
+          variants = {
+              path: expected in path.read_text()
+              for path in build_configs
+              if "playstore" in str(path).lower()
+          }
+          assert any("debug" in str(path).lower() and enabled for path, enabled in variants.items()), variants
+          assert any("release" in str(path).lower() and enabled for path, enabled in variants.items()), variants
+          print("Five-user routing feature flag is enabled in playstore debug and release BuildConfig.")
+          PY
+      - name: Verify isolated unsigned APK identity
+        run: |
+          set -euo pipefail
+          apk=$(find V2rayNG/app/build/outputs/apk/playstore/release -name '*arm64-v8a.apk' -print -quit)
+          test -n "$apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" > "$RUNNER_TEMP/lab-badging.txt"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > "$RUNNER_TEMP/lab-manifest.xml"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root = ET.parse(Path(os.environ["RUNNER_TEMP"]) / "lab-manifest.xml").getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          package = "com.joker.vpn.blackshield.lab"
+          assert root.get("package") == package
+          assert not root.get(android + "sharedUserId")
+          app = root.find("application")
+          assert app is not None and app.get(android + "allowBackup") == "false"
+          assert app.get(android + "debuggable") != "true"
+          providers = [p.get(android + "authorities") for p in app.findall("provider")]
+          assert len(providers) == 2 and set(providers) == {package + ".cache", package + ".androidx-startup"}
+          print("Lab package and provider isolation verified.")
+          PY
+          echo "No production signing, upload or distribution."
+      - name: Assemble emulator-only version upgrade pair
+        working-directory: V2rayNG
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          text = p.read_text()
+          old = "versionCode = 758"
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, "versionCode = 757"))
+          PY
+          ./gradlew :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64 --no-daemon
+          baseline=$(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk' -print -quit)
+          test -n "$baseline"
+          cp "$baseline" "$RUNNER_TEMP/blackshield-baseline-x86_64.apk"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          text = p.read_text()
+          old = "versionCode = 757"
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, "versionCode = 758"))
+          PY
+          ./gradlew :app:assemblePlaystoreDebug :app:assemblePlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 --no-daemon
+      - name: Offline emulator startup
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/blackshield-android-home"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name blackshield_lab --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/blackshield_lab.avd" --force
+          export ANDROID_SERIAL=emulator-5554
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" start-server
+          "$ANDROID_HOME/emulator/emulator" -avd blackshield_lab -port 5554 -accel on -cores 2 -memory 2048 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data >"$RUNNER_TEMP/blackshield-emulator.log" 2>&1 &
+          pid=$!
+          trap 'timeout 10 "$adb" emu kill >/dev/null 2>&1 || true; kill "$pid" 2>/dev/null || true' EXIT
+          deadline=$((SECONDS+300))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            kill -0 "$pid"
+            if [ "$(timeout 5 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(timeout 5 "$adb" shell getprop sys.boot_completed | tr -d "\r")" = 1
+          "$adb" shell cmd connectivity airplane-mode enable
+          "$adb" shell svc wifi disable
+          "$adb" shell svc data disable
+          test "$("$adb" shell settings get global airplane_mode_on | tr -d "\r")" = 1
+          baseline_apk="$RUNNER_TEMP/blackshield-baseline-x86_64.apk"
+          test -s "$baseline_apk"
+          mapfile -t apks < <(find V2rayNG/app/build/outputs/apk/playstore/debug -name '*x86_64.apk')
+          test "${#apks[@]}" -eq 1
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$baseline_apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "${apks[0]}"
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          baseline_code=$("$aapt" dump badging "$baseline_apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          candidate_code=$("$aapt" dump badging "${apks[0]}" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          test -n "$baseline_code"
+          test -n "$candidate_code"
+          test "$baseline_code" -lt "$candidate_code"
+          echo "Emulator upgrade pair: baseline versionCode $baseline_code -> candidate $candidate_code."
+          "$adb" install "$baseline_apk"
+          pkg=com.joker.vpn.blackshield.lab
+          "$adb" shell pm path "$pkg" | grep -q '^package:'
+          mapfile -t test_apks < <(find V2rayNG/app/build/outputs/apk/androidTest/playstore/debug -name '*androidTest.apk')
+          test "${#test_apks[@]}" -eq 1
+          "$adb" install "${test_apks[0]}"
+          timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.handler.BetaRoutingPreferencesTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/blackshield-beta-routing.txt"
+          grep -F 'OK (3 tests)' "$RUNNER_TEMP/blackshield-beta-routing.txt"
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/blackshield-beta-routing.txt"; then exit 1; fi
+          echo "Fresh-install defaults, lockdown deferral and persisted user routing choices verified in isolated MMKV."
+
+          update_class=com.v2ray.ang.handler.BetaRoutingPackageUpdateTest
+          timeout 120 "$adb" shell am instrument -w -r -e class "$update_class#prepareUserChoiceBeforePackageUpdate" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/blackshield-update-prepare.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/blackshield-update-prepare.txt"
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/blackshield-update-prepare.txt"; then exit 1; fi
+
+          # Exercise Android package replacement while retaining the app data directory.
+          "$adb" install -r "${apks[0]}" | tee "$RUNNER_TEMP/blackshield-main-update.txt"
+          grep -Fx 'Success' "$RUNNER_TEMP/blackshield-main-update.txt"
+          "$adb" install -r "${test_apks[0]}" | tee "$RUNNER_TEMP/blackshield-test-update.txt"
+          grep -Fx 'Success' "$RUNNER_TEMP/blackshield-test-update.txt"
+
+          timeout 120 "$adb" shell am instrument -w -r -e class "$update_class#verifyUserChoiceAfterPackageUpdate" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/blackshield-update-verify.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/blackshield-update-verify.txt"
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/blackshield-update-verify.txt"; then exit 1; fi
+          echo "User routing override survived Android package replacement on the disposable emulator."
+          for attempt in 1 2; do
+            "$adb" shell am force-stop "$pkg"
+            timeout 60 "$adb" shell am start -W -n "$pkg/com.v2ray.ang.ui.main.MainActivity" | tee "$RUNNER_TEMP/lab-launch-$attempt.txt"
+            grep -q '^Status: ok' "$RUNNER_TEMP/lab-launch-$attempt.txt"
+            sleep 5
+            "$adb" shell pidof "$pkg" >/dev/null
+          done
+          "$adb" uninstall "$pkg.test"
+          "$adb" uninstall "$pkg"
+          echo "Disposable emulator verified routing preferences and launched the lab package twice; no live activation or traffic tested."
+      - name: Sign isolated ARM64 lab package
+        run: |
+          set -euo pipefail
+          umask 077
+          mapfile -t apks < <(find V2rayNG/app/build/outputs/apk/playstore/release -name '*arm64-v8a.apk')
+          test "${#apks[@]}" -eq 1
+          out="$RUNNER_TEMP/blackshield-signed-lab"
+          mkdir "$out"
+          key="$RUNNER_TEMP/blackshield-disposable.p12"
+          trap 'rm -f "$key"' EXIT
+          keytool -genkeypair -alias blackshield-lab -keyalg RSA -keysize 2048 -validity 30 -dname "CN=BLACK SHIELD Disposable Lab" -storetype PKCS12 -keystore "$key" -storepass lab-disposable-only -keypass lab-disposable-only
+          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-key-alias blackshield-lab --ks-pass pass:lab-disposable-only --key-pass pass:lab-disposable-only --out "$out/BLACK-SHIELD-LAB-arm64.apk" "${apks[0]}"
+          "$signer" verify --verbose --print-certs "$out/BLACK-SHIELD-LAB-arm64.apk" > "$out/signature.txt"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$out/BLACK-SHIELD-LAB-arm64.apk" > "$RUNNER_TEMP/signed-lab-badging.txt"
+          grep -q "^package: name='com.joker.vpn.blackshield.lab'" "$RUNNER_TEMP/signed-lab-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/signed-lab-badging.txt"; then exit 1; fi
+          (cd "$out" && sha256sum BLACK-SHIELD-LAB-arm64.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+          git rev-parse HEAD > "$out/source-commit.txt"
+          printf '%s\n' 'Disposable certificate. Not an update to JOKER VPN. No live activation configured. Not proof of filtering resistance. Future lab builds may require a clean lab install.' > "$out/README.txt"
+          echo "Signed lab package verified locally; no permanent key used."
+      - name: Retain laboratory package only in private repository
+        if: github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@v4
+        with:
+          name: BLACK-SHIELD-LAB-arm64
+          path: ${{ runner.temp }}/blackshield-signed-lab/
+          if-no-files-found: error
+          retention-days: 1
