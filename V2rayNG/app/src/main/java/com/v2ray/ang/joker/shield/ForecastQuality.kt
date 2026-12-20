@@ -9,12 +9,22 @@ import kotlin.math.abs
  */
 internal object ForecastQuality {
     enum class State { INSUFFICIENT, BELOW_BASELINE, ADVISORY_ONLY }
+    enum class PressureEvidence { NOT_EVALUATED, NO_EVENTS, MISSED_EVENTS, OBSERVED_WITHOUT_MISSES }
     data class Pairing(val issuedAtMs: Long, val measuredAtMs: Long,
                        val baseline: Int, val predicted: Int, val actual: Int)
     data class Result(val state: State, val forecastMae: Double? = null,
                       val baselineMae: Double? = null,
                       val observedPressure: Int = 0, val missedPressure: Int = 0,
-                      val falseWarnings: Int = 0)
+                      val falseWarnings: Int = 0) {
+        // Descriptive evidence only, not a statistical reliability guarantee.
+        val pressureEvidence: PressureEvidence
+            get() = when {
+                state == State.INSUFFICIENT -> PressureEvidence.NOT_EVALUATED
+                observedPressure == 0 -> PressureEvidence.NO_EVENTS
+                missedPressure > 0 -> PressureEvidence.MISSED_EVENTS
+                else -> PressureEvidence.OBSERVED_WITHOUT_MISSES
+            }
+    }
     private const val HORIZON = 180_000L
     private const val MIN_SAMPLES = 20
 
