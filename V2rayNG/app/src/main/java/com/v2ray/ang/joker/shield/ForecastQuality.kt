@@ -36,7 +36,8 @@ internal object ForecastQuality {
         if (evaluate(training).state == State.INSUFFICIENT) return null
         val original = evaluate(holdout)
         if (original.state == State.INSUFFICIENT ||
-            training.last().measuredAtMs >= holdout.first().issuedAtMs) return null
+            training.last().measuredAtMs >= holdout.first().issuedAtMs ||
+            holdout.first().issuedAtMs - training.last().measuredAtMs > MAX_CALIBRATION_GAP) return null
         val errors = training.map { it.actual - it.predicted }.sorted()
         val offset = ((errors[(errors.size - 1) / 2] + errors[errors.size / 2]) / 2)
             .coerceIn(-5, 5)
@@ -49,11 +50,22 @@ internal object ForecastQuality {
         if (adjusted.state != State.ADVISORY_ONLY || oldMae - newMae < 1.0 ||
             adjusted.falseWarnings > original.falseWarnings ||
             adjusted.missedPressure > original.missedPressure) return null
+        // Reject a correction that helps one half while hurting the other.
+        // Compare chronological halves without refitting the offset.
+        val midpoint = holdout.size / 2
+        for (segment in listOf(holdout.take(midpoint), holdout.drop(midpoint))) {
+            val before = segment.map { abs(it.predicted - it.actual) }.average()
+            val after = segment.map {
+                abs((it.predicted + offset).coerceIn(0, 100) - it.actual)
+            }.average()
+            if (after > before) return null
+        }
         return Calibration(offset, oldMae, newMae)
     }
 
     private const val HORIZON = 180_000L
     private const val MIN_SAMPLES = 20
+    private const val MAX_CALIBRATION_GAP = 900_000L
 
     fun evaluate(pairs: List<Pairing>): Result {
         if (pairs.size !in MIN_SAMPLES..120) return Result(State.INSUFFICIENT)
