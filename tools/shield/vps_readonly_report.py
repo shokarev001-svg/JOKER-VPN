@@ -44,13 +44,29 @@ def listener_states(code, out):
         found.add(int(port))
     return {str(p): p in found for p in PORTS}
 
+def classify(units, listeners):
+    """Interpret only local state; never authorize or perform recovery."""
+    xray = units.get("xray.service")
+    listener = listeners.get("443")
+    if xray not in STATES | {"not_found"} or type(listener) is not bool:
+        return "insufficient_evidence"
+    if xray in {"activating", "deactivating", "reloading"}:
+        return "xray_transitional"
+    if xray == "active":
+        return "xray_active_listener_present" if listener else "xray_active_listener_missing"
+    return "listener_present_xray_not_active" if listener else "xray_not_active_no_listener"
+
 def collect(node):
+    units = {unit: unit_state(unit) for unit in UNITS}
+    listeners = listener_states(*run(["ss", "-H", "-ltn"]))
     return {
         "schema": 1,
         "node": node,
         "observed_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "units": {unit: unit_state(unit) for unit in UNITS},
-        "local_tcp_listeners": listener_states(*run(["ss", "-H", "-ltn"])),
+        "units": units,
+        "local_tcp_listeners": listeners,
+        "local_finding": classify(units, listeners),
+        "recovery_action": "none",
         "external_reachability": "not_checked",
         "tunnel": "not_checked"
     }
@@ -74,11 +90,28 @@ class Tests(unittest.TestCase):
     @patch(__name__ + ".run", return_value=(0, "LoadState=loaded\nActiveState=private\n"))
     def test_unknown(self, _):
         self.assertEqual(unit_state("xray.service"), "unknown")
+    def test_local_classification_never_authorizes_recovery(self):
+        base = {unit: "active" for unit in UNITS}
+        cases = (
+            ("active", True, "xray_active_listener_present"),
+            ("active", False, "xray_active_listener_missing"),
+            ("inactive", True, "listener_present_xray_not_active"),
+            ("failed", False, "xray_not_active_no_listener"),
+            ("activating", True, "xray_transitional"),
+            ("unknown", True, "insufficient_evidence"),
+            ("active", None, "insufficient_evidence"),
+        )
+        for state, listener, expected in cases:
+            with self.subTest(state=state, listener=listener):
+                units = dict(base, **{"xray.service": state})
+                self.assertEqual(classify(units, {"443": listener}), expected)
     @patch(__name__ + ".run", return_value=(None, "private"))
     def test_report(self, _):
         report = collect("timeweb")
         self.assertEqual(report["tunnel"], "not_checked")
         self.assertEqual(report["external_reachability"], "not_checked")
+        self.assertEqual(report["local_finding"], "insufficient_evidence")
+        self.assertEqual(report["recovery_action"], "none")
         self.assertNotIn("private", json.dumps(report))
 
 def main():
