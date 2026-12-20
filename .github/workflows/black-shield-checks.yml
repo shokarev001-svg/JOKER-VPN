@@ -5,6 +5,7 @@ on:
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
       - 'tools/shield/BlackShieldEvidenceCheck.kt'
       - 'tools/shield/black_shield_reliability.py'
+      - 'tools/shield/black_shield_release_review.py'
       - '.github/workflows/black-shield-checks.yml'
 permissions:
   contents: read
@@ -23,3 +24,5 @@ jobs:
           java -jar "$out/evidence.jar"
       - name: Verify reliability report
         run: python3 tools/shield/black_shield_reliability.py --self-test
+      - name: Verify release evidence checklist
+        run: python3 tools/shield/black_shield_release_review.py
