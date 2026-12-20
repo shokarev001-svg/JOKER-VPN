@@ -39,5 +39,38 @@ fun main() {
     // Wi-Fi and cellular are classified independently; no cross-network aggregation exists.
     verify(classify(base.copy(network = HostEndpointEvidence.Network.WIFI)),
         VPN_ENDPOINT_PATH_UNAVAILABLE)
+
+    // Exhaustive truth table for all four three-state checks on each network type.
+    val states = HostEndpointEvidence.Check.values()
+    val endpointTunnelTable = mapOf(
+        (PASS to PASS) to HEALTHY,
+        (PASS to FAIL) to TUNNEL_UNAVAILABLE
+    )
+    val managementTable = mapOf(
+        PASS to VPN_ENDPOINT_PATH_UNAVAILABLE,
+        FAIL to HOST_OR_PATH_UNAVAILABLE,
+        NOT_RUN to VPN_ENDPOINT_UNREACHABLE
+    )
+    for (network in HostEndpointEvidence.Network.values()) {
+        for (management in states) for (endpoint in states) {
+            for (control in states) for (tunnel in states) {
+                val sample = base.copy(network = network, hostManagement = management,
+                    vpnEndpoint = endpoint, controlInternet = control, tunnel = tunnel)
+                val expected = when (control) {
+                    NOT_RUN -> INSUFFICIENT_EVIDENCE
+                    FAIL -> CONTROL_UNAVAILABLE
+                    PASS -> if (endpoint == FAIL && tunnel == FAIL) {
+                        managementTable.getValue(management)
+                    } else {
+                        endpointTunnelTable[endpoint to tunnel] ?: INSUFFICIENT_EVIDENCE
+                    }
+                }
+                verify(classify(sample), expected)
+                verify(classify(sample, now = 30_101), INSUFFICIENT_EVIDENCE)
+                verify(classify(sample.copy(sameNetworkEpoch = false)), INSUFFICIENT_EVIDENCE)
+                verify(classify(sample, now = 199), INSUFFICIENT_EVIDENCE)
+            }
+        }
+    }
     println("Host endpoint evidence: $checks checks passed")
 }
