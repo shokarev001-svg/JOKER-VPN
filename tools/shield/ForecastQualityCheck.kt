@@ -30,5 +30,8 @@ fun main() {
     verify(pairs.map { it.copy(measuredAtMs = it.issuedAtMs + 195001) }, insufficient)
     verify(pairs.map { it.copy(measuredAtMs = it.issuedAtMs + 195000) }, ForecastQuality.State.ADVISORY_ONLY)
     verify(pairs.map { it.copy(issuedAtMs = -1) }, insufficient)
+    verify(pairs.dropLast(1) + pairs.last().copy(actual = 85, predicted = 79), below)
+    verify(pairs.dropLast(1) + pairs.last().copy(actual = 85, predicted = 80), ForecastQuality.State.ADVISORY_ONLY)
+    verify(pairs.dropLast(1) + pairs.last().copy(actual = 84, predicted = 79), ForecastQuality.State.ADVISORY_ONLY)
     println("ForecastQuality: $checks scenarios passed")
 }
