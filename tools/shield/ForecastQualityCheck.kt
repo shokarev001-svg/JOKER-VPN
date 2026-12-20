@@ -33,5 +33,15 @@ fun main() {
     verify(pairs.dropLast(1) + pairs.last().copy(actual = 85, predicted = 79), below)
     verify(pairs.dropLast(1) + pairs.last().copy(actual = 85, predicted = 80), ForecastQuality.State.ADVISORY_ONLY)
     verify(pairs.dropLast(1) + pairs.last().copy(actual = 84, predicted = 79), ForecastQuality.State.ADVISORY_ONLY)
+    val quiet = ForecastQuality.evaluate(pairs)
+    check(quiet.observedPressure == 0 && quiet.missedPressure == 0 && quiet.falseWarnings == 0); checks++
+    val missed = ForecastQuality.evaluate(pairs.dropLast(1) + pairs.last().copy(actual = 85, predicted = 79))
+    check(missed.observedPressure == 1 && missed.missedPressure == 1 && missed.falseWarnings == 0); checks++
+    val warned = ForecastQuality.evaluate(pairs.dropLast(1) + pairs.last().copy(actual = 85, predicted = 80))
+    check(warned.observedPressure == 1 && warned.missedPressure == 0 && warned.falseWarnings == 0); checks++
+    val falseAlarm = ForecastQuality.evaluate(pairs.dropLast(1) + pairs.last().copy(actual = 79, predicted = 80))
+    check(falseAlarm.observedPressure == 0 && falseAlarm.missedPressure == 0 && falseAlarm.falseWarnings == 1); checks++
+    val borderline = ForecastQuality.evaluate(pairs.dropLast(1) + pairs.last().copy(actual = 80, predicted = 80))
+    check(borderline.falseWarnings == 0); checks++
     println("ForecastQuality: $checks scenarios passed")
 }
