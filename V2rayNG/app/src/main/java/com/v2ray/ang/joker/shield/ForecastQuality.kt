@@ -12,7 +12,9 @@ internal object ForecastQuality {
     data class Pairing(val issuedAtMs: Long, val measuredAtMs: Long,
                        val baseline: Int, val predicted: Int, val actual: Int)
     data class Result(val state: State, val forecastMae: Double? = null,
-                      val baselineMae: Double? = null)
+                      val baselineMae: Double? = null,
+                      val observedPressure: Int = 0, val missedPressure: Int = 0,
+                      val falseWarnings: Int = 0)
     private const val HORIZON = 180_000L
     private const val MIN_SAMPLES = 20
 
@@ -29,9 +31,11 @@ internal object ForecastQuality {
         // A forecast must demonstrate a meaningful gain over persistence.
         // Equal zero-error results do not establish incremental value.
         // Do not let a good average hide a missed resource-pressure warning.
-        val missedPressure = pairs.any { it.actual >= 85 && it.predicted < 80 }
-        val state = if (!missedPressure && baseline - error >= 2.0 && error <= baseline * 0.8 && error <= 10.0)
+        val observedPressure = pairs.count { it.actual >= 85 }
+        val missedPressure = pairs.count { it.actual >= 85 && it.predicted < 80 }
+        val falseWarnings = pairs.count { it.actual < 80 && it.predicted >= 80 }
+        val state = if (missedPressure == 0 && baseline - error >= 2.0 && error <= baseline * 0.8 && error <= 10.0)
             State.ADVISORY_ONLY else State.BELOW_BASELINE
-        return Result(state, error, baseline)
+        return Result(state, error, baseline, observedPressure, missedPressure, falseWarnings)
     }
 }
