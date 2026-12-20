@@ -152,6 +152,11 @@ jobs:
           java -cp "$out" com.v2ray.ang.joker.shield.ConfigEnvelopeRecordCheck
       - name: Verify local resource sampler
         run: python3 tools/shield/local_resource_sample.py --self-test
+      - name: Smoke test local Linux resource sample
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/shield/local_resource_sample.py | python3 -c 'import json,sys; s=json.load(sys.stdin); assert set(s)=={"schema","monotonic_ms","cpu_percent","memory_percent"}; assert s["schema"]==1; assert type(s["monotonic_ms"]) is int and s["monotonic_ms"]>=0; assert all(type(s[k]) is int and 0<=s[k]<=100 for k in ("cpu_percent","memory_percent")); print("Linux resource sample schema OK")'
       - name: Verify AI CORE forecast quality evaluation
         shell: bash
         run: |
