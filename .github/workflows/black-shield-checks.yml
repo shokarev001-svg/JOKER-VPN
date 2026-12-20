@@ -7,6 +7,8 @@ on:
       - 'tools/shield/black_shield_reliability.py'
       - 'tools/shield/black_shield_release_review.py'
       - 'tools/shield/black_shield_claim_gate.py'
+      - 'tools/shield/check_beta_routing_allowlist.py'
+      - 'docs/beta-five-routing-allowlist.json'
       - '.github/workflows/black-shield-checks.yml'
 permissions:
   contents: read
@@ -29,3 +31,9 @@ jobs:
         run: python3 tools/shield/black_shield_release_review.py
       - name: Verify scoped filtering claim gate
         run: python3 tools/shield/black_shield_claim_gate.py
+      - name: Verify beta routing allowlist provenance
+        run: |
+          python3 tools/shield/check_beta_routing_allowlist.py --self-test
+          python3 tools/shield/check_beta_routing_allowlist.py \
+            --manifest docs/beta-five-routing-allowlist.json \
+            --kotlin V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt
