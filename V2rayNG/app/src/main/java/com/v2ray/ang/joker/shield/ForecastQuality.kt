@@ -105,6 +105,35 @@ internal object ForecastQuality {
         fun snapshot(): List<Pairing> = completed.toList()
     }
 
+    enum class ServerSlot { PRIMARY, RESERVE }
+    enum class Resource { CPU, MEMORY }
+
+    /** Four isolated local diagnostic streams. No automatic runtime actions.
+     * Slot assignments must remain fixed for this object's lifetime.
+     */
+    class ResourceJournals {
+        private val streams = ServerSlot.values().associateWith {
+            Resource.values().associateWith { Journal() }
+        }
+
+        private fun stream(slot: ServerSlot, resource: Resource): Journal =
+            streams.getValue(slot).getValue(resource)
+
+        fun begin(slot: ServerSlot, resource: Resource, timeMs: Long,
+                  baseline: Int, predicted: Int): Boolean =
+            stream(slot, resource).begin(timeMs, baseline, predicted)
+
+        fun observe(slot: ServerSlot, resource: Resource, timeMs: Long,
+                    actual: Int): Boolean =
+            stream(slot, resource).observe(timeMs, actual)
+
+        fun snapshot(slot: ServerSlot, resource: Resource): List<Pairing> =
+            stream(slot, resource).snapshot()
+
+        fun quality(slot: ServerSlot, resource: Resource): Result =
+            evaluate(snapshot(slot, resource))
+    }
+
     private const val HORIZON = 180_000L
     private const val MIN_SAMPLES = 20
     private const val MAX_CALIBRATION_GAP = 900_000L
