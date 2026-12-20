@@ -15,7 +15,7 @@ jobs:
       JOKER_ACTIVATION_URL: ""
       JOKER_SUPPORT_ENABLED: "false"
       ORG_GRADLE_PROJECT_jokerSelfRecovery: "false"
-      ORG_GRADLE_PROJECT_jokerFiveUserRouting: "false"
+      ORG_GRADLE_PROJECT_jokerFiveUserRouting: "true"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -67,6 +67,24 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:compilePlaystoreDebugKotlin :app:testPlaystoreDebugUnitTest :app:assemblePlaystoreRelease --no-daemon
+      - name: Verify five-user routing is compiled into both candidates
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          build_configs = list(Path("V2rayNG/app/build/generated").rglob("BuildConfig.java"))
+          assert build_configs, "no generated BuildConfig.java files found"
+          expected = "JOKER_FIVE_USER_ROUTING = true"
+          variants = {
+              path: expected in path.read_text()
+              for path in build_configs
+              if "playstore" in str(path).lower()
+          }
+          assert any("debug" in str(path).lower() and enabled for path, enabled in variants.items()), variants
+          assert any("release" in str(path).lower() and enabled for path, enabled in variants.items()), variants
+          print("Five-user routing feature flag is enabled in playstore debug and release BuildConfig.")
+          PY
       - name: Verify isolated unsigned APK identity
         run: |
           set -euo pipefail
