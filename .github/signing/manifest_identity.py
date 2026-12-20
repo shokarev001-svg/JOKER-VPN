@@ -1,10 +1,11 @@
-"""Validate package-scoped Android provider identities before restoring signing keys."""
+"""Validate exact Android provider identities before restoring signing keys."""
 import argparse
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.joker.vpn.app"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
+EXPECTED_AUTHORITIES = frozenset({PACKAGE + ".androidx-startup", PACKAGE + ".cache"})
 
 
 def verify_manifest(text):
@@ -30,6 +31,8 @@ def verify_manifest(text):
         raise ValueError("duplicate provider authority")
     if any(not value.startswith(PACKAGE + ".") for value in authorities):
         raise ValueError("provider authority is not package scoped")
+    if frozenset(authorities) != EXPECTED_AUTHORITIES:
+        raise ValueError("unexpected provider authority set")
     return len(authorities)
 
 
@@ -44,7 +47,7 @@ def main():
             "invalid manifest XML", "unrecognized manifest package",
             "shared user identity is not allowed", "provider identity missing",
             "provider authority missing", "duplicate provider authority",
-            "provider authority is not package scoped",
+            "provider authority is not package scoped", "unexpected provider authority set",
         }
         reason = str(error) if isinstance(error, ValueError) and str(error) in safe else type(error).__name__
         print("MANIFEST_IDENTITY_FAILED: " + reason)
