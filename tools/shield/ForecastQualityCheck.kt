@@ -83,5 +83,27 @@ fun main() {
         p.copy(predicted = if (i < 10) 55 else 57)
     }
     check(ForecastQuality.assessCalibration(pairs, stable)?.proposedOffset == 2); checks++
+    val journal = ForecastQuality.Journal()
+    check(!journal.observe(180000, 60)); checks++
+    check(!journal.begin(-1, 40, 58)); checks++
+    check(!journal.begin(0, 101, 58)); checks++
+    check(journal.begin(0, 40, 58)); checks++
+    check(!journal.begin(1, 40, 59)); checks++
+    check(!journal.observe(179999, 60)); checks++
+    check(!journal.observe(180000, 101)); checks++
+    check(journal.observe(180000, 60)); checks++
+    check(!journal.observe(180001, 60) && !journal.begin(180000, 40, 58)); checks++
+    check(journal.snapshot() == pairs.take(1)); checks++
+    check(journal.begin(240000, 40, 58) && !journal.observe(435001, 60)); checks++
+    check(journal.snapshot().size == 1 && !journal.begin(435001, 40, 58)); checks++
+    check(journal.begin(480000, 40, 58) && journal.begin(675001, 40, 58)); checks++
+    check(journal.observe(870001, 60)); checks++
+    val bounded = ForecastQuality.Journal()
+    repeat(121) { i ->
+        val time = i * 240000L
+        check(bounded.begin(time, 40, 58) && bounded.observe(time + 180000, 60))
+    }
+    check(bounded.snapshot().size == 120 && bounded.snapshot().first().issuedAtMs == 240000L); checks++
+    check(ForecastQuality.evaluate(bounded.snapshot()).state == ForecastQuality.State.ADVISORY_ONLY); checks++
     println("ForecastQuality: $checks scenarios passed")
 }
