@@ -109,6 +109,13 @@ jobs:
           out="$(mktemp -d)"
           kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/ShieldLifecycleObserver.kt tools/shield/ShieldLifecycleObserverCheck.kt -include-runtime -d "$out/lifecycle.jar"
           java -jar "$out/lifecycle.jar"
+      - name: Verify host and VPN endpoint evidence separation
+        shell: bash
+        run: |
+          set -eu
+          out="$(mktemp -d)"
+          kotlinc V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/HostEndpointEvidence.kt tools/shield/HostEndpointEvidenceCheck.kt -include-runtime -d "$out/host-endpoint.jar"
+          java -jar "$out/host-endpoint.jar"
       - name: Verify native transport readiness diagnostics
         shell: bash
         run: |
