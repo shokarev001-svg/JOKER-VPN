@@ -1,0 +1,57 @@
+"""Validate package-scoped Android provider identities before restoring signing keys."""
+import argparse
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+PACKAGE = "com.joker.vpn.app"
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+
+
+def verify_manifest(text):
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as error:
+        raise ValueError("invalid manifest XML") from error
+    if root.tag != "manifest" or root.attrib.get("package") != PACKAGE:
+        raise ValueError("unrecognized manifest package")
+    if root.get(ANDROID + "sharedUserId"):
+        raise ValueError("shared user identity is not allowed")
+    providers = root.findall(".//provider")
+    if not providers:
+        raise ValueError("provider identity missing")
+    authorities = []
+    for provider in providers:
+        raw = provider.get(ANDROID + "authorities", "")
+        values = raw.split(";")
+        if not raw or any(not value for value in values):
+            raise ValueError("provider authority missing")
+        authorities.extend(values)
+    if len(authorities) != len(set(authorities)):
+        raise ValueError("duplicate provider authority")
+    if any(not value.startswith(PACKAGE + ".") for value in authorities):
+        raise ValueError("provider authority is not package scoped")
+    return len(authorities)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    args = parser.parse_args()
+    try:
+        count = verify_manifest(args.manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        safe = {
+            "invalid manifest XML", "unrecognized manifest package",
+            "shared user identity is not allowed", "provider identity missing",
+            "provider authority missing", "duplicate provider authority",
+            "provider authority is not package scoped",
+        }
+        reason = str(error) if isinstance(error, ValueError) and str(error) in safe else type(error).__name__
+        print("MANIFEST_IDENTITY_FAILED: " + reason)
+        return 1
+    print(f"Manifest provider identities verified: {count}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
