@@ -6,6 +6,7 @@ on:
       - 'tools/shield/BlackShieldEvidenceCheck.kt'
       - 'tools/shield/black_shield_reliability.py'
       - 'tools/shield/black_shield_release_review.py'
+      - 'tools/shield/black_shield_claim_gate.py'
       - '.github/workflows/black-shield-checks.yml'
 permissions:
   contents: read
@@ -26,3 +27,5 @@ jobs:
         run: python3 tools/shield/black_shield_reliability.py --self-test
       - name: Verify release evidence checklist
         run: python3 tools/shield/black_shield_release_review.py
+      - name: Verify scoped filtering claim gate
+        run: python3 tools/shield/black_shield_claim_gate.py
