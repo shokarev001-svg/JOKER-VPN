@@ -63,6 +63,48 @@ internal object ForecastQuality {
         return Calibration(offset, oldMae, newMae)
     }
 
+    /**
+     * In-memory experiment for a single authorized CPU or memory stream.
+     * Caller supplies trusted monotonic timestamps; no persistence or network I/O.
+     * Forecasts are recorded separately before outcomes, with one pending record.
+     */
+    class Journal {
+        private data class Pending(val timeMs: Long, val baseline: Int, val predicted: Int)
+        private var pending: Pending? = null
+        private var lastTimeMs = -1L
+        private val completed = ArrayList<Pairing>()
+
+        @Synchronized
+        fun begin(timeMs: Long, baseline: Int, predicted: Int): Boolean {
+            if (timeMs < 0 || timeMs <= lastTimeMs || baseline !in 0..100 ||
+                predicted !in 0..100) return false
+            val previous = pending
+            if (previous != null && timeMs - previous.timeMs <= HORIZON + 15_000L)
+                return false
+            pending = Pending(timeMs, baseline, predicted)
+            lastTimeMs = timeMs
+            return true
+        }
+
+        @Synchronized
+        fun observe(timeMs: Long, actual: Int): Boolean {
+            val forecast = pending ?: return false
+            if (timeMs <= lastTimeMs || actual !in 0..100) return false
+            val age = timeMs - forecast.timeMs
+            if (age < HORIZON) return false
+            lastTimeMs = timeMs
+            pending = null
+            if (age > HORIZON + 15_000L) return false
+            if (completed.size == 120) completed.removeAt(0)
+            completed.add(Pairing(forecast.timeMs, timeMs,
+                forecast.baseline, forecast.predicted, actual))
+            return true
+        }
+
+        @Synchronized
+        fun snapshot(): List<Pairing> = completed.toList()
+    }
+
     private const val HORIZON = 180_000L
     private const val MIN_SAMPLES = 20
     private const val MAX_CALIBRATION_GAP = 900_000L
