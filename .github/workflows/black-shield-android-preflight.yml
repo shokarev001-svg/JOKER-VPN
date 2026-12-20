@@ -1,0 +1,56 @@
+name: BLACK SHIELD Android build preflight
+on:
+  pull_request:
+    paths:
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
+      - 'V2rayNG/app/src/test/**'
+      - '.github/workflows/black-shield-android-preflight.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      JOKER_ACTIVATION_URL: ""
+      JOKER_SUPPORT_ENABLED: "false"
+      ORG_GRADLE_PROJECT_jokerSelfRecovery: "false"
+      ORG_GRADLE_PROJECT_jokerFiveUserRouting: "false"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Prepare native dependencies
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -R libs/. V2rayNG/app/libs/
+          TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
+          curl --fail --location --retry 3 "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar" --output V2rayNG/app/libs/libv2ray.aar
+          test -s V2rayNG/app/libs/libv2ray.aar
+      - name: Compile, test and assemble local debug APK
+        working-directory: V2rayNG
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:compilePlaystoreDebugKotlin :app:testPlaystoreDebugUnitTest :app:assemblePlaystoreDebug --no-daemon
+      - name: Confirm APK exists without publishing it
+        run: |
+          set -eu
+          apk=$(find V2rayNG/app/build/outputs/apk/playstore/debug -name '*arm64-v8a.apk' -print -quit)
+          test -n "$apk"
+          test -s "$apk"
+          echo "Local debug assembly exists; not distributed."
