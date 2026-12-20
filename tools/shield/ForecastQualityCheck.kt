@@ -105,5 +105,33 @@ fun main() {
     }
     check(bounded.snapshot().size == 120 && bounded.snapshot().first().issuedAtMs == 240000L); checks++
     check(ForecastQuality.evaluate(bounded.snapshot()).state == ForecastQuality.State.ADVISORY_ONLY); checks++
+    val streams = ForecastQuality.ResourceJournals()
+    val primary = ForecastQuality.ServerSlot.PRIMARY
+    val reserve = ForecastQuality.ServerSlot.RESERVE
+    val cpu = ForecastQuality.Resource.CPU
+    val memory = ForecastQuality.Resource.MEMORY
+    check(streams.begin(primary, cpu, 0, 40, 58)); checks++
+    check(!streams.observe(reserve, cpu, 180000, 60)); checks++
+    check(!streams.observe(primary, memory, 180000, 60)); checks++
+    check(streams.begin(reserve, cpu, 0, 20, 30)); checks++
+    check(streams.begin(primary, memory, 0, 50, 65)); checks++
+    check(streams.begin(reserve, memory, 0, 70, 75)); checks++
+    check(streams.observe(primary, cpu, 180000, 60)); checks++
+    check(streams.observe(reserve, cpu, 180000, 32)); checks++
+    check(streams.observe(primary, memory, 180000, 66)); checks++
+    check(streams.observe(reserve, memory, 180000, 77)); checks++
+    check(streams.snapshot(primary, cpu).single().actual == 60 &&
+        streams.snapshot(reserve, cpu).single().actual == 32 &&
+        streams.snapshot(primary, memory).single().actual == 66 &&
+        streams.snapshot(reserve, memory).single().actual == 77); checks++
+    for (i in 1..19) {
+        val time = i * 240000L
+        check(streams.begin(primary, cpu, time, 40, 58))
+        check(streams.observe(primary, cpu, time + 180000, 60))
+    }
+    check(streams.quality(primary, cpu).state == ForecastQuality.State.ADVISORY_ONLY); checks++
+    check(streams.quality(reserve, cpu).state == insufficient &&
+        streams.quality(primary, memory).state == insufficient &&
+        streams.quality(reserve, memory).state == insufficient); checks++
     println("ForecastQuality: $checks scenarios passed")
 }
