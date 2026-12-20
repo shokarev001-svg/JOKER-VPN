@@ -40,7 +40,7 @@ def validate_manifest(value):
             raise ValueError("unsafe path")
         if not isinstance(entry["sha256"], str) or not SHA_RE.fullmatch(entry["sha256"]):
             raise ValueError("invalid digest")
-        if type(mode) is not int or mode < 0 or mode > 0o777:
+        if mode is not None and (type(mode) is not int or mode < 0 or mode > 0o777):
             raise ValueError("invalid mode")
         labels.add(label)
         paths.add(path)
@@ -83,9 +83,12 @@ def inspect(root, relative, expected_digest, expected_mode):
                 digest.update(block)
     except OSError:
         return "unreadable"
+    actual_mode = stat.S_IMODE(info.st_mode)
+    if actual_mode & 0o022:
+        return "unsafe_mode"
     if digest.hexdigest() != expected_digest:
         return "content_mismatch"
-    if stat.S_IMODE(info.st_mode) != expected_mode:
+    if expected_mode is not None and actual_mode != expected_mode:
         return "mode_mismatch"
     return "match"
 
@@ -136,7 +139,7 @@ class Tests(unittest.TestCase):
         manifest = self.manifest()
         for mutation, expected in (
             (lambda: self.target.write_text("old installed copy\n"), "content_mismatch"),
-            (lambda: self.target.chmod(0o777), "mode_mismatch"),
+            (lambda: self.target.chmod(0o700), "mode_mismatch"),
             (lambda: self.target.unlink(), "missing"),
         ):
             with self.subTest(expected=expected):
@@ -144,6 +147,13 @@ class Tests(unittest.TestCase):
                 manifest = self.manifest()
                 mutation()
                 self.assertEqual(attest(manifest, self.root)["files"]["shield_monitor"], expected)
+
+    def test_optional_mode_still_rejects_writable_installation(self):
+        manifest = self.manifest()
+        manifest["files"][0]["mode"] = None
+        self.assertEqual(attest(manifest, self.root)["files"]["shield_monitor"], "match")
+        self.target.chmod(0o770)
+        self.assertEqual(attest(manifest, self.root)["files"]["shield_monitor"], "unsafe_mode")
 
     def test_symlink_and_special_file_are_unsafe(self):
         manifest = self.manifest()
