@@ -156,6 +156,22 @@ jobs:
           grep -F 'OK (3 tests)' "$RUNNER_TEMP/blackshield-beta-routing.txt"
           if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/blackshield-beta-routing.txt"; then exit 1; fi
           echo "Fresh-install defaults, lockdown deferral and persisted user routing choices verified in isolated MMKV."
+
+          update_class=com.v2ray.ang.handler.BetaRoutingPackageUpdateTest
+          timeout 120 "$adb" shell am instrument -w -r -e class "$update_class#prepareUserChoiceBeforePackageUpdate" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/blackshield-update-prepare.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/blackshield-update-prepare.txt"
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/blackshield-update-prepare.txt"; then exit 1; fi
+
+          # Exercise Android package replacement while retaining the app data directory.
+          "$adb" install -r "${apks[0]}" | tee "$RUNNER_TEMP/blackshield-main-update.txt"
+          grep -Fx 'Success' "$RUNNER_TEMP/blackshield-main-update.txt"
+          "$adb" install -r "${test_apks[0]}" | tee "$RUNNER_TEMP/blackshield-test-update.txt"
+          grep -Fx 'Success' "$RUNNER_TEMP/blackshield-test-update.txt"
+
+          timeout 120 "$adb" shell am instrument -w -r -e class "$update_class#verifyUserChoiceAfterPackageUpdate" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/blackshield-update-verify.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/blackshield-update-verify.txt"
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/blackshield-update-verify.txt"; then exit 1; fi
+          echo "User routing override survived Android package replacement on the disposable emulator."
           for attempt in 1 2; do
             "$adb" shell am force-stop "$pkg"
             timeout 60 "$adb" shell am start -W -n "$pkg/com.v2ray.ang.ui.main.MainActivity" | tee "$RUNNER_TEMP/lab-launch-$attempt.txt"
