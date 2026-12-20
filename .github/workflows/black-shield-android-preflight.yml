@@ -111,9 +111,30 @@ jobs:
           print("Lab package and provider isolation verified.")
           PY
           echo "No production signing, upload or distribution."
-      - name: Assemble emulator-only debug package
+      - name: Assemble emulator-only version upgrade pair
         working-directory: V2rayNG
         run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          text = p.read_text()
+          old = "versionCode = 758"
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, "versionCode = 757"))
+          PY
+          ./gradlew :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64 --no-daemon
+          baseline=$(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk' -print -quit)
+          test -n "$baseline"
+          cp "$baseline" "$RUNNER_TEMP/blackshield-baseline-x86_64.apk"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          text = p.read_text()
+          old = "versionCode = 757"
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, "versionCode = 758"))
+          PY
           ./gradlew :app:assemblePlaystoreDebug :app:assemblePlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 --no-daemon
       - name: Offline emulator startup
         run: |
@@ -143,10 +164,20 @@ jobs:
           "$adb" shell svc wifi disable
           "$adb" shell svc data disable
           test "$("$adb" shell settings get global airplane_mode_on | tr -d "\r")" = 1
+          baseline_apk="$RUNNER_TEMP/blackshield-baseline-x86_64.apk"
+          test -s "$baseline_apk"
           mapfile -t apks < <(find V2rayNG/app/build/outputs/apk/playstore/debug -name '*x86_64.apk')
           test "${#apks[@]}" -eq 1
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$baseline_apk"
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "${apks[0]}"
-          "$adb" install "${apks[0]}"
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          baseline_code=$("$aapt" dump badging "$baseline_apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          candidate_code=$("$aapt" dump badging "${apks[0]}" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          test -n "$baseline_code"
+          test -n "$candidate_code"
+          test "$baseline_code" -lt "$candidate_code"
+          echo "Emulator upgrade pair: baseline versionCode $baseline_code -> candidate $candidate_code."
+          "$adb" install "$baseline_apk"
           pkg=com.joker.vpn.blackshield.lab
           "$adb" shell pm path "$pkg" | grep -q '^package:'
           mapfile -t test_apks < <(find V2rayNG/app/build/outputs/apk/androidTest/playstore/debug -name '*androidTest.apk')
