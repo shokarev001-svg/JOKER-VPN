@@ -28,7 +28,9 @@ internal object ForecastQuality {
         val baseline = pairs.map { abs(it.baseline - it.actual) }.average()
         // A forecast must demonstrate a meaningful gain over persistence.
         // Equal zero-error results do not establish incremental value.
-        val state = if (baseline - error >= 2.0 && error <= baseline * 0.8 && error <= 10.0)
+        // Do not let a good average hide a missed resource-pressure warning.
+        val missedPressure = pairs.any { it.actual >= 85 && it.predicted < 80 }
+        val state = if (!missedPressure && baseline - error >= 2.0 && error <= baseline * 0.8 && error <= 10.0)
             State.ADVISORY_ONLY else State.BELOW_BASELINE
         return Result(state, error, baseline)
     }
