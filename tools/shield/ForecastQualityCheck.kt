@@ -69,5 +69,19 @@ fun main() {
     check(negative?.proposedOffset == -3); checks++
     val falseWarningHoldout = later.dropLast(1) + later.last().copy(actual = 79, predicted = 79)
     check(ForecastQuality.assessCalibration(pairs, falseWarningHoldout) == null); checks++
+    val stale = later.map { it.copy(issuedAtMs = it.issuedAtMs + 900_000,
+        measuredAtMs = it.measuredAtMs + 900_000) }
+    check(ForecastQuality.assessCalibration(pairs, stale) == null); checks++
+    val exactGap = later.map { it.copy(issuedAtMs = it.issuedAtMs + 640_000,
+        measuredAtMs = it.measuredAtMs + 640_000) }
+    check(ForecastQuality.assessCalibration(pairs, exactGap)?.proposedOffset == 2); checks++
+    val shifted = later.mapIndexed { i, p ->
+        p.copy(predicted = if (i < 15) 50 else 60)
+    }
+    check(ForecastQuality.assessCalibration(pairs.map { it.copy(predicted = 55) }, shifted) == null); checks++
+    val stable = later.mapIndexed { i, p ->
+        p.copy(predicted = if (i < 10) 55 else 57)
+    }
+    check(ForecastQuality.assessCalibration(pairs, stable)?.proposedOffset == 2); checks++
     println("ForecastQuality: $checks scenarios passed")
 }
