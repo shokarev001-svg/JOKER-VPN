@@ -2,6 +2,11 @@ name: JOKER Release Authenticity — regression
 on:
   push:
     branches: [beta/release-authenticity, beta/playstore-version-check, beta/fix-release-identity-sdk37]
+  pull_request:
+    paths:
+      - '.github/signing/**'
+      - '.github/workflows/joker-signed.yml'
+      - '.github/workflows/joker-release-authenticity-tests.yml'
 permissions:
   contents: read
 jobs:
