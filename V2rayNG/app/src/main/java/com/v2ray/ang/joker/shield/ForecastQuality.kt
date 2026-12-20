@@ -132,6 +132,20 @@ internal object ForecastQuality {
 
         fun quality(slot: ServerSlot, resource: Resource): Result =
             evaluate(snapshot(slot, resource))
+
+        /** Diagnostic proposal from the latest 40 completed pairs only.
+         * Requires fresh, closely spaced observations on the same local stream.
+         * Never installs or applies a correction.
+         */
+        fun calibration(slot: ServerSlot, resource: Resource, nowMs: Long): Calibration? {
+            val pairs = snapshot(slot, resource).takeLast(40)
+            if (pairs.size != 40 || nowMs < pairs.last().measuredAtMs ||
+                nowMs - pairs.last().measuredAtMs > MAX_CALIBRATION_GAP ||
+                pairs.zipWithNext().any { (a, b) ->
+                    b.issuedAtMs - a.measuredAtMs > MAX_CALIBRATION_GAP
+                }) return null
+            return assessCalibration(pairs.take(20), pairs.drop(20))
+        }
     }
 
     private const val HORIZON = 180_000L
