@@ -52,6 +52,14 @@ def sample():
             "cpu_percent": cpu_percent(before, after), "memory_percent": memory}
 
 
+def safe_sample(sampler=sample):
+    """Return a stable, private result when the platform blocks procfs reads."""
+    try:
+        return sampler(), 0
+    except (OSError, ValueError, KeyError, IndexError):
+        return {"schema": 1, "error": "resource_sample_unavailable"}, 1
+
+
 class SampleTests(unittest.TestCase):
     def test_cpu(self):
         before = cpu_counters("cpu 100 0 20 1000 5 0 0 0 10 0")
@@ -81,6 +89,21 @@ class SampleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             memory_percent("MemTotal: 100 kB\nMemTotal: 200 kB\nMemAvailable: 10 kB")
 
+    def test_permission_denied_is_private_and_structured(self):
+        def denied():
+            raise PermissionError("sensitive platform path")
+        payload, status = safe_sample(denied)
+        self.assertEqual(status, 1)
+        self.assertEqual(payload, {"schema": 1, "error": "resource_sample_unavailable"})
+        self.assertNotIn("sensitive", json.dumps(payload))
+
+    def test_success_is_unchanged(self):
+        expected = {"schema": 1, "monotonic_ms": 7, "cpu_percent": 12,
+                    "memory_percent": 34}
+        payload, status = safe_sample(lambda: expected)
+        self.assertEqual(status, 0)
+        self.assertEqual(payload, expected)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -89,12 +112,9 @@ def main():
     if args.self_test:
         result = unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(SampleTests))
         return 0 if result.wasSuccessful() else 1
-    try:
-        print(json.dumps(sample(), sort_keys=True))
-    except (OSError, ValueError, KeyError, IndexError):
-        print(json.dumps({"schema": 1, "error": "resource_sample_unavailable"}))
-        return 1
-    return 0
+    payload, status = safe_sample()
+    print(json.dumps(payload, sort_keys=True))
+    return status
 
 
 if __name__ == "__main__":
