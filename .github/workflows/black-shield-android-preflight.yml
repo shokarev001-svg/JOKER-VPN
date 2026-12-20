@@ -139,3 +139,32 @@ jobs:
           done
           "$adb" uninstall "$pkg"
           echo "Disposable emulator installed and launched the lab package twice; no live activation or traffic tested."
+      - name: Sign isolated ARM64 lab package
+        run: |
+          set -euo pipefail
+          umask 077
+          mapfile -t apks < <(find V2rayNG/app/build/outputs/apk/playstore/release -name '*arm64-v8a.apk')
+          test "${#apks[@]}" -eq 1
+          out="$RUNNER_TEMP/blackshield-signed-lab"
+          mkdir "$out"
+          key="$RUNNER_TEMP/blackshield-disposable.p12"
+          trap 'rm -f "$key"' EXIT
+          keytool -genkeypair -alias blackshield-lab -keyalg RSA -keysize 2048 -validity 30 -dname "CN=BLACK SHIELD Disposable Lab" -storetype PKCS12 -keystore "$key" -storepass lab-disposable-only -keypass lab-disposable-only
+          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-key-alias blackshield-lab --ks-pass pass:lab-disposable-only --key-pass pass:lab-disposable-only --out "$out/BLACK-SHIELD-LAB-arm64.apk" "${apks[0]}"
+          "$signer" verify --verbose --print-certs "$out/BLACK-SHIELD-LAB-arm64.apk" > "$out/signature.txt"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$out/BLACK-SHIELD-LAB-arm64.apk" > "$RUNNER_TEMP/signed-lab-badging.txt"
+          grep -q "^package: name='com.joker.vpn.blackshield.lab'" "$RUNNER_TEMP/signed-lab-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/signed-lab-badging.txt"; then exit 1; fi
+          (cd "$out" && sha256sum BLACK-SHIELD-LAB-arm64.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+          git rev-parse HEAD > "$out/source-commit.txt"
+          printf '%s\n' 'Disposable certificate. Not an update to JOKER VPN. No live activation configured. Not proof of filtering resistance. Future lab builds may require a clean lab install.' > "$out/README.txt"
+          echo "Signed lab package verified locally; no permanent key used."
+      - name: Retain laboratory package only in private repository
+        if: github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@v4
+        with:
+          name: BLACK-SHIELD-LAB-arm64
+          path: ${{ runner.temp }}/blackshield-signed-lab/
+          if-no-files-found: error
+          retention-days: 1
