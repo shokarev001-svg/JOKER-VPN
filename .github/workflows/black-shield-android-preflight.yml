@@ -4,6 +4,7 @@ on:
     paths:
       - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
       - 'V2rayNG/app/src/test/**'
+      - 'V2rayNG/app/src/androidTest/**'
       - '.github/workflows/black-shield-android-preflight.yml'
 permissions:
   contents: read
@@ -113,7 +114,7 @@ jobs:
       - name: Assemble emulator-only debug package
         working-directory: V2rayNG
         run: |
-          ./gradlew :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64 --no-daemon
+          ./gradlew :app:assemblePlaystoreDebug :app:assemblePlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 --no-daemon
       - name: Offline emulator startup
         run: |
           set -euo pipefail
@@ -148,6 +149,13 @@ jobs:
           "$adb" install "${apks[0]}"
           pkg=com.joker.vpn.blackshield.lab
           "$adb" shell pm path "$pkg" | grep -q '^package:'
+          mapfile -t test_apks < <(find V2rayNG/app/build/outputs/apk/androidTest/playstore/debug -name '*androidTest.apk')
+          test "${#test_apks[@]}" -eq 1
+          "$adb" install "${test_apks[0]}"
+          timeout 120 "$adb" shell am instrument -w -r -e class com.v2ray.ang.handler.BetaRoutingPreferencesTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/blackshield-beta-routing.txt"
+          grep -F 'OK (3 tests)' "$RUNNER_TEMP/blackshield-beta-routing.txt"
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$RUNNER_TEMP/blackshield-beta-routing.txt"; then exit 1; fi
+          echo "Fresh-install defaults, lockdown deferral and persisted user routing choices verified in isolated MMKV."
           for attempt in 1 2; do
             "$adb" shell am force-stop "$pkg"
             timeout 60 "$adb" shell am start -W -n "$pkg/com.v2ray.ang.ui.main.MainActivity" | tee "$RUNNER_TEMP/lab-launch-$attempt.txt"
@@ -155,8 +163,9 @@ jobs:
             sleep 5
             "$adb" shell pidof "$pkg" >/dev/null
           done
+          "$adb" uninstall "$pkg.test"
           "$adb" uninstall "$pkg"
-          echo "Disposable emulator installed and launched the lab package twice; no live activation or traffic tested."
+          echo "Disposable emulator verified routing preferences and launched the lab package twice; no live activation or traffic tested."
       - name: Sign isolated ARM64 lab package
         run: |
           set -euo pipefail
