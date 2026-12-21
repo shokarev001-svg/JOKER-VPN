@@ -106,6 +106,10 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" \
             > "$RUNNER_TEMP/unsigned-manifest.xml"
           "$tools/aapt2" dump resources "$apk" > "$RUNNER_TEMP/unsigned-resources.txt"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml \\
+            --file res/xml/network_security_config.xml "$apk" \\
+            > "$RUNNER_TEMP/compiled-network-security.xml"
+          python3 .github/signing/network_security.py "$RUNNER_TEMP/compiled-network-security.xml"
           python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/unsigned-manifest.xml" \
             --resources "$RUNNER_TEMP/unsigned-resources.txt"
           python3 - <<'PY'
