@@ -49,6 +49,8 @@ jobs:
           python3 tools/shield/check_beta_routing_allowlist.py \
             --manifest docs/beta-five-routing-allowlist.json \
             --kotlin V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt
+      - name: Verify permanent Android network policy before build
+        run: python3 .github/signing/network_security.py V2rayNG/app/src/main/res/xml/network_security_config.xml
       - uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: '14742923'
