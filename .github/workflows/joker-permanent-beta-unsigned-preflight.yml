@@ -106,8 +106,12 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" \
             > "$RUNNER_TEMP/unsigned-manifest.xml"
           "$tools/aapt2" dump resources "$apk" > "$RUNNER_TEMP/unsigned-resources.txt"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml \
-            --file res/xml/network_security_config.xml "$apk" \
+          network_path=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources value --config default --name network_security_config --type xml "$apk")
+          case "$network_path" in
+            /res/*.xml|res/*.xml) ;;
+            *) echo "Refusing unexpected compiled network policy path" >&2; exit 1 ;;
+          esac
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml --file "$network_path" "$apk" \
             > "$RUNNER_TEMP/compiled-network-security.xml"
           python3 .github/signing/network_security.py "$RUNNER_TEMP/compiled-network-security.xml"
           python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/unsigned-manifest.xml" \
