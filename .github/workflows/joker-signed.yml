@@ -233,6 +233,16 @@ jobs:
             echo 'Refusing debuggable permanent APK' >&2
             exit 1
           fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print signed-apk/JOKER-VPN-arm64-v8a.apk > "$RUNNER_TEMP/signed-manifest.xml"
+          "$TOOLS/aapt2" dump resources signed-apk/JOKER-VPN-arm64-v8a.apk > "$RUNNER_TEMP/signed-resources.txt"
+          signed_network_path=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources value --config default --name network_security_config --type xml signed-apk/JOKER-VPN-arm64-v8a.apk)
+          case "$signed_network_path" in
+            /res/*.xml|res/*.xml) ;;
+            *) echo "Refusing unexpected signed network policy path" >&2; exit 1 ;;
+          esac
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml --file "$signed_network_path" signed-apk/JOKER-VPN-arm64-v8a.apk > "$RUNNER_TEMP/signed-network-security.xml"
+          python3 .github/signing/network_security.py "$RUNNER_TEMP/signed-network-security.xml"
+          python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/signed-manifest.xml" --resources "$RUNNER_TEMP/signed-resources.txt"
           cp "$RUNNER_TEMP/joker-signing/certificate.sha256" signed-apk/signing-certificate.sha256
           sha256sum signed-apk/JOKER-VPN-arm64-v8a.apk > signed-apk/APK.sha256
       - name: Generate official release identity
