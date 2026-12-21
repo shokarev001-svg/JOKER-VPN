@@ -52,7 +52,12 @@ def compiled_network_configs(resources_text):
     ))
     if len(ids) != 1:
         raise ValueError("network security resource missing or ambiguous")
-    return {"@" + value.lower() for value in ids}
+    resource_id = next(iter(ids)).lower()
+    return {
+        "@xml/network_security_config",
+        "@" + resource_id,
+        "@ref/" + resource_id,
+    }
 
 
 def main():
