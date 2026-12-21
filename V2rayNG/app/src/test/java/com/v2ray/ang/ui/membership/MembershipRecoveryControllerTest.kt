@@ -46,7 +46,27 @@ class MembershipRecoveryControllerTest {
         } finally { scope.cancel() }
     }
 
-    @Test fun refreshFailurePreservesEntitlementAndAllowsRetry() {
+    @Test fun refreshFailurePreservesConfirmedProfileAndAllowsRetry() {
+        val source = Source().apply { membership = Membership("active", 7) }
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        try {
+            val controller = MembershipController(source, scope)
+            controller.onAction(MembershipAction.RefreshProfile("JOKER"))
+            assertTrue(controller.state.value.profileSaved)
+            source.profileFailure = true
+            controller.onAction(MembershipAction.RefreshProfile("JOKER"))
+            assertEquals(Membership("active", 7), controller.state.value.membership)
+            assertEquals(MembershipError.PROFILE_UNAVAILABLE, controller.state.value.error)
+            assertTrue(controller.state.value.profileSaved)
+            source.profileFailure = false
+            controller.onAction(MembershipAction.RefreshProfile("JOKER"))
+            assertEquals(3, source.profileCalls)
+            assertTrue(controller.state.value.profileSaved)
+            assertEquals(0, source.redemptionCalls)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun firstProfileFailureDoesNotInventSavedProfile() {
         val source = Source().apply {
             membership = Membership("active", 7)
             profileFailure = true
@@ -55,14 +75,8 @@ class MembershipRecoveryControllerTest {
         try {
             val controller = MembershipController(source, scope)
             controller.onAction(MembershipAction.RefreshProfile("JOKER"))
-            assertEquals(Membership("active", 7), controller.state.value.membership)
             assertEquals(MembershipError.PROFILE_UNAVAILABLE, controller.state.value.error)
             assertFalse(controller.state.value.profileSaved)
-            source.profileFailure = false
-            controller.onAction(MembershipAction.RefreshProfile("JOKER"))
-            assertEquals(2, source.profileCalls)
-            assertTrue(controller.state.value.profileSaved)
-            assertEquals(0, source.redemptionCalls)
         } finally { scope.cancel() }
     }
 
