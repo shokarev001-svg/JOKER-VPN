@@ -51,12 +51,12 @@ jobs:
           text = p.read_text()
           old = 'applicationId = "com.joker.vpn"'
           assert text.count(old) == 1
-          p.write_text(text.replace(old, 'applicationId = "com.joker.vpn.routing.lab"'))
+          p.write_text(text.replace(old, 'applicationId = "com.joker.vpn.app"'))
           p = Path("V2rayNG/app/src/main/res/xml/shortcuts.xml")
           text = p.read_text()
           old = 'android:targetPackage="com.v2ray.ang"'
           assert old in text
-          p.write_text(text.replace(old, 'android:targetPackage="com.joker.vpn.routing.lab"'))
+          p.write_text(text.replace(old, 'android:targetPackage="com.joker.vpn.app"'))
           PY
       - name: Assemble baseline and candidate
         working-directory: V2rayNG
@@ -68,13 +68,13 @@ jobs:
           p = Path("app/build.gradle.kts")
           text = p.read_text()
           assert text.count("versionCode = 758") == 1
-          p.write_text(text.replace("versionCode = 758", "versionCode = 757"))
+          p.write_text(text.replace("versionCode = 758", "versionCode = 100026"))
           PY
           ./gradlew :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64 --no-daemon
           baseline=$(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk' -print -quit)
           test -s "$baseline"
           cp "$baseline" "$RUNNER_TEMP/routing-baseline.apk"
-          sed -i 's/versionCode = 757/versionCode = 758/' app/build.gradle.kts
+          sed -i 's/versionCode = 100026/versionCode = 100027/' app/build.gradle.kts
           ./gradlew :app:assemblePlaystoreDebug :app:assemblePlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 --no-daemon
       - name: Verify clean install and in-place update offline
         run: |
@@ -118,10 +118,14 @@ jobs:
           old=$("$aapt" dump badging "$baseline" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
           new=$("$aapt" dump badging "${candidates[0]}" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
           test -n "$old"
+          test "$old" = 4100026
+          test "$new" = 4100027
           test "$old" -lt "$new"
+          test "$("$aapt" dump badging "$baseline" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)" = com.joker.vpn.app
+          test "$("$aapt" dump badging "${candidates[0]}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)" = com.joker.vpn.app
           "$adb" install "$baseline"
           "$adb" install "${tests[0]}"
-          pkg=com.joker.vpn.routing.lab
+          pkg=com.joker.vpn.app
 
           timeout 120 "$adb" shell am instrument -w -r \
             -e class com.v2ray.ang.handler.BetaRoutingPreferencesTest \
@@ -139,4 +143,4 @@ jobs:
             -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
             "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/verify.txt"
-          echo "Offline emulator verified fresh defaults and preserved the user override across versioned package replacement."
+          echo "Offline emulator verified com.joker.vpn.app 4100026 -> 4100027 and preserved routing, membership token, and subscription data."
