@@ -43,6 +43,12 @@ jobs:
           python3 .github/signing/signing_policy.py \
             --approve-signing "${{ inputs.approve_signing }}" \
             --enable-five-user-routing "${{ inputs.enable_five_user_routing }}"
+      - name: Verify reviewed direct-app allowlist before build
+        run: |
+          python3 tools/shield/check_beta_routing_allowlist.py --self-test
+          python3 tools/shield/check_beta_routing_allowlist.py \
+            --manifest docs/beta-five-routing-allowlist.json \
+            --kotlin V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt
       - uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: '14742923'
