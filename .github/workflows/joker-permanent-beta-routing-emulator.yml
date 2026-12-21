@@ -143,4 +143,21 @@ jobs:
             -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
             "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/verify.txt"
-          echo "Offline emulator verified com.joker.vpn.app 4100026 -> 4100027 and preserved routing, membership token, and subscription data."
+
+          "$adb" reboot
+          timeout 120 "$adb" wait-for-device
+          reboot_deadline=$((SECONDS+240))
+          while [ "$SECONDS" -lt "$reboot_deadline" ]; do
+            if [ "$(timeout 5 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(timeout 5 "$adb" shell getprop sys.boot_completed | tr -d "\r")" = 1
+          "$adb" shell cmd connectivity airplane-mode enable
+          "$adb" shell svc wifi disable
+          "$adb" shell svc data disable
+          test "$("$adb" shell settings get global airplane_mode_on | tr -d "\r")" = 1
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-reboot.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-reboot.txt"
+          echo "Offline emulator verified com.joker.vpn.app 4100026 -> 4100027 and preserved routing, membership token, subscription data, and selected VPN profile across package update and device reboot."
