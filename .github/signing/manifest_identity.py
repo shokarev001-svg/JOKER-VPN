@@ -22,6 +22,8 @@ def verify_manifest(text):
         raise ValueError("application backup must be disabled")
     if application.get(ANDROID + "usesCleartextTraffic") != "false":
         raise ValueError("cleartext traffic must be disabled")
+    if application.get(ANDROID + "networkSecurityConfig") != "@xml/network_security_config":
+        raise ValueError("network security config must be pinned")
     providers = application.findall("provider")
     if not providers:
         raise ValueError("provider identity missing")
@@ -51,7 +53,7 @@ def main():
         safe = {
             "invalid manifest XML", "unrecognized manifest package",
             "shared user identity is not allowed", "application backup must be disabled",
-            "cleartext traffic must be disabled",
+            "cleartext traffic must be disabled", "network security config must be pinned",
             "provider identity missing",
             "provider authority missing", "duplicate provider authority",
             "provider authority is not package scoped", "unexpected provider authority set",
