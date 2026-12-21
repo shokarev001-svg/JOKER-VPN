@@ -160,4 +160,22 @@ jobs:
             -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
             "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-reboot.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-reboot.txt"
-          echo "Offline emulator verified com.joker.vpn.app 4100026 -> 4100027 and preserved routing, membership token, subscription data, and selected VPN profile across package update and device reboot."
+
+          set +e
+          downgrade_output=$("$adb" install -r "$baseline" 2>&1)
+          downgrade_status=$?
+          set -e
+          test "$downgrade_status" -ne 0
+          printf '%s\n' "$downgrade_output" | grep -F 'INSTALL_FAILED_VERSION_DOWNGRADE'
+          installed_version=$(
+            "$adb" shell dumpsys package "$pkg" |
+              sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' |
+              head -1 |
+              tr -d "\r"
+          )
+          test "$installed_version" = 4100027
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-rejected-downgrade.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-rejected-downgrade.txt"
+          echo "Offline emulator verified com.joker.vpn.app 4100026 -> 4100027, persistence across reboot, and fail-closed downgrade rejection without data loss."
