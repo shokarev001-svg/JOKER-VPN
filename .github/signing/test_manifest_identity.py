@@ -42,12 +42,17 @@ class ManifestIdentityTests(unittest.TestCase):
                 verify_manifest(manifest(GOOD, network_config=value))
 
     def test_accepts_only_compiled_id_mapped_to_reviewed_network_resource(self):
-        resources = "resource 0x7F160009 com.joker.vpn.app:xml/network_security_config"
+        for resources in (
+            "resource 0x7F160009 com.joker.vpn.app:xml/network_security_config",
+            "resource 0x7F160009 xml/network_security_config",
+        ):
+            with self.subTest(resources=resources):
+                allowed = compiled_network_configs(resources)
+                self.assertEqual(
+                    verify_manifest(manifest(GOOD, network_config="@0x7f160009"), allowed),
+                    2,
+                )
         allowed = compiled_network_configs(resources)
-        self.assertEqual(
-            verify_manifest(manifest(GOOD, network_config="@0x7f160009"), allowed),
-            2,
-        )
         with self.assertRaises(ValueError):
             verify_manifest(manifest(GOOD, network_config="@0x7f160010"), allowed)
 
