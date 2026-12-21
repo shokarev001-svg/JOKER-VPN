@@ -48,10 +48,16 @@ class ManifestIdentityTests(unittest.TestCase):
         ):
             with self.subTest(resources=resources):
                 allowed = compiled_network_configs(resources)
-                self.assertEqual(
-                    verify_manifest(manifest(GOOD, network_config="@0x7f160009"), allowed),
-                    2,
-                )
+                for reference in (
+                    "@xml/network_security_config",
+                    "@0x7f160009",
+                    "@ref/0x7f160009",
+                ):
+                    with self.subTest(reference=reference):
+                        self.assertEqual(
+                            verify_manifest(manifest(GOOD, network_config=reference), allowed),
+                            2,
+                        )
         allowed = compiled_network_configs(resources)
         with self.assertRaises(ValueError):
             verify_manifest(manifest(GOOD, network_config="@0x7f160010"), allowed)
