@@ -18,5 +18,11 @@ class SigningIsolationTests(unittest.TestCase):
         self.assertNotIn("./gradlew", sign)
         self.assertNotIn("compile-hevtun", sign)
         self.assertLess(sign.index("sha256sum -c"), sign.index("secrets.JOKER_SIGNING_JSON"))
+        self.assertIn("apkanalyzer\" resources xml", sign)
+        self.assertIn("compiled-network-security.xml", sign)
+        self.assertLess(
+            sign.index('network_security.py "$RUNNER_TEMP/compiled-network-security.xml"'),
+            sign.index("secrets.JOKER_SIGNING_JSON"),
+        )
         self.assertIn("5294fbb0c2b0221418464f8e2a70ce3ec1908f5a2b18e9b7786f490cb494adf8", sign)
         self.assertIn("if: always()", sign)
