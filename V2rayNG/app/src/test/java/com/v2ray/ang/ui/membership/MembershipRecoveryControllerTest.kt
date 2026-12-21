@@ -14,9 +14,11 @@ class MembershipRecoveryControllerTest {
         var profileCalls = 0
         var redemptionCalls = 0
         var profileFailure = false
+        var fetchFailure = false
         var loseResponse = false
         override suspend fun fetch(key: String?): Membership {
             if (key != null) redemptionCalls++
+            if (fetchFailure) throw MembershipException(MembershipError.NETWORK)
             return membership
         }
         override suspend fun prepareProfile(name: String): Membership {
@@ -63,6 +65,27 @@ class MembershipRecoveryControllerTest {
             assertEquals(3, source.profileCalls)
             assertTrue(controller.state.value.profileSaved)
             assertEquals(0, source.redemptionCalls)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun statusTimeoutRetainsOnlyConfirmedProfileRollback() {
+        val source = Source().apply { membership = Membership("active", 7) }
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        try {
+            val controller = MembershipController(source, scope)
+            controller.onAction(MembershipAction.RefreshProfile("JOKER"))
+            assertTrue(controller.state.value.profileSaved)
+            source.fetchFailure = true
+            controller.onAction(MembershipAction.RefreshProfile("JOKER"))
+            assertEquals(MembershipError.NETWORK, controller.state.value.error)
+            assertNull(controller.state.value.membership)
+            assertTrue(controller.state.value.profileSaved)
+            source.fetchFailure = false
+            source.profileFailure = true
+            controller.onAction(MembershipAction.RefreshProfile("JOKER"))
+            assertEquals(Membership("active", 7), controller.state.value.membership)
+            assertEquals(MembershipError.PROFILE_UNAVAILABLE, controller.state.value.error)
+            assertTrue(controller.state.value.profileSaved)
         } finally { scope.cancel() }
     }
 
