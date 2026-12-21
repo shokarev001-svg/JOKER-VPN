@@ -1,6 +1,6 @@
 import unittest
 
-from manifest_identity import ANDROID, EXPECTED_AUTHORITIES, PACKAGE, verify_manifest
+from manifest_identity import ANDROID, EXPECTED_AUTHORITIES, PACKAGE, compiled_network_configs, verify_manifest
 
 
 def manifest(authorities=None, package=PACKAGE, extra="", allow_backup="false", uses_cleartext="false",
@@ -40,6 +40,26 @@ class ManifestIdentityTests(unittest.TestCase):
         for value in ("", "@xml/debug_network_security", "network_security_config"):
             with self.subTest(network_config=value), self.assertRaises(ValueError):
                 verify_manifest(manifest(GOOD, network_config=value))
+
+    def test_accepts_only_compiled_id_mapped_to_reviewed_network_resource(self):
+        resources = "resource 0x7F160009 com.joker.vpn.app:xml/network_security_config"
+        allowed = compiled_network_configs(resources)
+        self.assertEqual(
+            verify_manifest(manifest(GOOD, network_config="@0x7f160009"), allowed),
+            2,
+        )
+        with self.assertRaises(ValueError):
+            verify_manifest(manifest(GOOD, network_config="@0x7f160010"), allowed)
+
+    def test_rejects_missing_or_ambiguous_compiled_network_resource(self):
+        for resources in (
+            "",
+            "resource 0x7f160009 other_name",
+            "resource 0x7f160009 network_security_config\n"
+            "resource 0x7f160010 com.joker:xml/network_security_config",
+        ):
+            with self.subTest(resources=resources), self.assertRaises(ValueError):
+                compiled_network_configs(resources)
 
     def test_rejects_missing_empty_duplicate_legacy_or_unreviewed_authority(self):
         first = sorted(EXPECTED_AUTHORITIES)[0]
