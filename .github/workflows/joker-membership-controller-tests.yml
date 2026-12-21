@@ -1,0 +1,54 @@
+name: JOKER Membership controller tests
+on:
+  pull_request:
+    paths:
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/handler/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/ui/membership/**'
+      - 'V2rayNG/app/src/test/java/com/v2ray/ang/ui/membership/**'
+      - 'V2rayNG/app/build.gradle.kts'
+      - '.github/workflows/joker-membership-controller-tests.yml'
+permissions:
+  contents: read
+jobs:
+  membership:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      JOKER_ACTIVATION_URL: ""
+      JOKER_SUPPORT_ENABLED: "false"
+      ORG_GRADLE_PROJECT_jokerSelfRecovery: "false"
+      ORG_GRADLE_PROJECT_jokerFiveUserRouting: "false"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0'
+      - name: Prepare compile-only native dependencies
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -R libs/. V2rayNG/app/libs/
+          TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
+          curl --fail --location --retry 3 \
+            "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar" \
+            --output V2rayNG/app/libs/libv2ray.aar
+          test -s V2rayNG/app/libs/libv2ray.aar
+      - name: Compile membership code and run focused unit tests
+        working-directory: V2rayNG
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:compilePlaystoreDebugKotlin :app:testPlaystoreDebugUnitTest \
+            --tests '*Membership*Test' --no-daemon
