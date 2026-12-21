@@ -1,5 +1,6 @@
 """Validate exact Android provider identities before restoring signing keys."""
 import argparse
+import re
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -8,7 +9,7 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 EXPECTED_AUTHORITIES = frozenset({PACKAGE + ".androidx-startup", PACKAGE + ".cache"})
 
 
-def verify_manifest(text):
+def verify_manifest(text, allowed_network_configs=None):
     try:
         root = ET.fromstring(text)
     except ET.ParseError as error:
@@ -22,7 +23,8 @@ def verify_manifest(text):
         raise ValueError("application backup must be disabled")
     if application.get(ANDROID + "usesCleartextTraffic") != "false":
         raise ValueError("cleartext traffic must be disabled")
-    if application.get(ANDROID + "networkSecurityConfig") != "@xml/network_security_config":
+    allowed = allowed_network_configs or {"@xml/network_security_config"}
+    if application.get(ANDROID + "networkSecurityConfig") not in allowed:
         raise ValueError("network security config must be pinned")
     providers = application.findall("provider")
     if not providers:
@@ -43,17 +45,31 @@ def verify_manifest(text):
     return len(authorities)
 
 
+def compiled_network_configs(resources_text):
+    ids = set(re.findall(
+        r"resource\\s+(0x[0-9a-fA-F]+)\\s+(?:\\S+:xml/)?network_security_config\\b",
+        resources_text,
+    ))
+    if len(ids) != 1:
+        raise ValueError("network security resource missing or ambiguous")
+    return {"@" + value.lower() for value in ids}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
+    parser.add_argument("--resources", type=Path)
     args = parser.parse_args()
     try:
-        count = verify_manifest(args.manifest.read_text(encoding="utf-8"))
+        allowed = None if args.resources is None else compiled_network_configs(
+            args.resources.read_text(encoding="utf-8"))
+        count = verify_manifest(args.manifest.read_text(encoding="utf-8"), allowed)
     except (OSError, ValueError) as error:
         safe = {
             "invalid manifest XML", "unrecognized manifest package",
             "shared user identity is not allowed", "application backup must be disabled",
             "cleartext traffic must be disabled", "network security config must be pinned",
+            "network security resource missing or ambiguous",
             "provider identity missing",
             "provider authority missing", "duplicate provider authority",
             "provider authority is not package scoped", "unexpected provider authority set",
