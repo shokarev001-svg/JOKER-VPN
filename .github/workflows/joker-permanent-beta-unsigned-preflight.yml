@@ -105,7 +105,9 @@ jobs:
           fi
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" \
             > "$RUNNER_TEMP/unsigned-manifest.xml"
-          python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/unsigned-manifest.xml"
+          "$tools/aapt2" dump resources "$apk" > "$RUNNER_TEMP/unsigned-resources.txt"
+          python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/unsigned-manifest.xml" \
+            --resources "$RUNNER_TEMP/unsigned-resources.txt"
           python3 - <<'PY'
           from pathlib import Path
           files = list(Path("V2rayNG/app/build/generated").rglob("BuildConfig.java"))
