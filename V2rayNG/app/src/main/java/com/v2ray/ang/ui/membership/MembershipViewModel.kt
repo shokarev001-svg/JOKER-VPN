@@ -103,7 +103,8 @@ class MembershipController(private val source: MembershipSource, private val sco
             } catch (error: CancellationException) {
                 throw error
             } catch (error: MembershipException) {
-                mutableState.value = MembershipUiState(true, error = error.reason)
+                mutableState.value = MembershipUiState(true, error = error.reason,
+                    profileSaved = preserveSavedProfile)
             }
         }
     }
