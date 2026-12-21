@@ -38,6 +38,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Enforce permanent closed-beta signing policy
+        run: |
+          python3 .github/signing/signing_policy.py \
+            --approve-signing "${{ inputs.approve_signing }}" \
+            --enable-five-user-routing "${{ inputs.enable_five_user_routing }}"
       - uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: '14742923'
@@ -133,7 +138,7 @@ jobs:
 
   sign:
     needs: build
-    if: github.ref == 'refs/heads/feature/joker-activation' && inputs.approve_signing == true
+    if: github.ref == 'refs/heads/feature/joker-activation' && inputs.approve_signing == true && inputs.enable_five_user_routing == true
     environment: joker-production-signing
     runs-on: ubuntu-latest
     timeout-minutes: 15
