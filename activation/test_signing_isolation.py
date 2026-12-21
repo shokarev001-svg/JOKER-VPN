@@ -25,4 +25,10 @@ class SigningIsolationTests(unittest.TestCase):
             sign.index("secrets.JOKER_SIGNING_JSON"),
         )
         self.assertIn("5294fbb0c2b0221418464f8e2a70ce3ec1908f5a2b18e9b7786f490cb494adf8", sign)
+        self.assertGreaterEqual(sign.count("network_security.py"), 2)
+        self.assertGreaterEqual(sign.count("manifest_identity.py"), 2)
+        self.assertIn("signed-network-security.xml", sign)
+        upload = sign.index("- name: Upload signed phone APK")
+        self.assertLess(sign.rindex("network_security.py"), upload)
+        self.assertLess(sign.rindex("manifest_identity.py"), upload)
         self.assertIn("if: always()", sign)
