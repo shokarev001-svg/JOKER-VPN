@@ -47,7 +47,7 @@ def verify_manifest(text, allowed_network_configs=None):
 
 def compiled_network_configs(resources_text):
     ids = set(re.findall(
-        r"resource\\s+(0x[0-9a-fA-F]+)\\s+(?:\\S+:xml/)?network_security_config\\b",
+        r"resource\s+(0x[0-9a-fA-F]+)\s+(?:\S+:xml/)?network_security_config\b",
         resources_text,
     ))
     if len(ids) != 1:
