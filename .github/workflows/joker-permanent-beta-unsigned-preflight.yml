@@ -116,6 +116,20 @@ jobs:
           python3 .github/signing/network_security.py "$RUNNER_TEMP/compiled-network-security.xml"
           python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/unsigned-manifest.xml" \
             --resources "$RUNNER_TEMP/unsigned-resources.txt"
+          keytool -genkeypair -alias disposable -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Disposable CI" -storetype PKCS12 -keystore "$RUNNER_TEMP/disposable-ci.p12" -storepass disposable -keypass disposable >/dev/null 2>&1
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/disposable-ci.p12" --ks-key-alias disposable --ks-pass pass:disposable --key-pass pass:disposable --out "$RUNNER_TEMP/disposable-signed.apk" "$apk"
+          "$tools/apksigner" verify --verbose "$RUNNER_TEMP/disposable-signed.apk" >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$RUNNER_TEMP/disposable-signed.apk" > "$RUNNER_TEMP/disposable-signed-manifest.xml"
+          "$tools/aapt2" dump resources "$RUNNER_TEMP/disposable-signed.apk" > "$RUNNER_TEMP/disposable-signed-resources.txt"
+          signed_network_path=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources value --config default --name network_security_config --type xml "$RUNNER_TEMP/disposable-signed.apk")
+          case "$signed_network_path" in
+            /res/*.xml|res/*.xml) ;;
+            *) echo "Refusing unexpected disposable-signed network policy path" >&2; exit 1 ;;
+          esac
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml --file "$signed_network_path" "$RUNNER_TEMP/disposable-signed.apk" > "$RUNNER_TEMP/disposable-signed-network-security.xml"
+          python3 .github/signing/network_security.py "$RUNNER_TEMP/disposable-signed-network-security.xml"
+          python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/disposable-signed-manifest.xml" --resources "$RUNNER_TEMP/disposable-signed-resources.txt"
+          rm -f "$RUNNER_TEMP/disposable-ci.p12" "$RUNNER_TEMP/disposable-signed.apk"
           python3 - <<'PY'
           from pathlib import Path
           files = list(Path("V2rayNG/app/build/generated").rglob("BuildConfig.java"))
