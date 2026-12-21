@@ -78,6 +78,8 @@ class MembershipController(private val source: MembershipSource, private val sco
             return
         }
         // Do not present cached remaining days as a fresh server-verified entitlement.
+        // A refresh may still retain the already confirmed on-device profile as rollback.
+        val preserveSavedProfile = action is MembershipAction.RefreshProfile && state.value.profileSaved
         mutableState.value = MembershipUiState(true, loading = true)
         scope.launch {
             try {
@@ -92,7 +94,7 @@ class MembershipController(private val source: MembershipSource, private val sco
                             profileSaved = prepared.status == "active")
                     } catch (error: MembershipException) {
                         mutableState.value = MembershipUiState(true, membership = membership,
-                            error = error.reason)
+                            error = error.reason, profileSaved = preserveSavedProfile)
                     }
                 } else {
                     mutableState.value = MembershipUiState(true, membership = membership,
