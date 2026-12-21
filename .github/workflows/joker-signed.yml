@@ -175,8 +175,12 @@ jobs:
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging unsigned-apk/JOKER-unsigned.apk > "$RUNNER_TEMP/unsigned-badging.txt"
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print unsigned-apk/JOKER-unsigned.apk > "$RUNNER_TEMP/unsigned-manifest.xml"
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump resources unsigned-apk/JOKER-unsigned.apk > "$RUNNER_TEMP/unsigned-resources.txt"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml \
-            --file res/xml/network_security_config.xml unsigned-apk/JOKER-unsigned.apk \
+          network_path=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources value --config default --name network_security_config --type xml unsigned-apk/JOKER-unsigned.apk)
+          case "$network_path" in
+            /res/*.xml|res/*.xml) ;;
+            *) echo "Refusing unexpected compiled network policy path" >&2; exit 1 ;;
+          esac
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml --file "$network_path" unsigned-apk/JOKER-unsigned.apk \
             > "$RUNNER_TEMP/compiled-network-security.xml"
           python3 .github/signing/network_security.py "$RUNNER_TEMP/compiled-network-security.xml"
           PYTHONPATH=.github/signing python3 - <<'PY'
