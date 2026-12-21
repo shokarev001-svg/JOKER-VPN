@@ -86,9 +86,9 @@ jobs:
           export ANDROID_USER_HOME="$RUNNER_TEMP/routing-android-home"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          printf 'no\n' | "$sdk/avdmanager" create avd --name routing_lab \
-            --package "system-images;android-35;google_apis;x86_64" \
-            --path "$ANDROID_AVD_HOME/routing_lab.avd" --force
+          echo no | "$sdk/avdmanager" create avd --name routing_lab \
+            --package "system-images;android-35;google_apis;x86_64" --force
+          test -f "$ANDROID_AVD_HOME/routing_lab.avd/config.ini"
           export ANDROID_SERIAL=emulator-5554
           adb="$ANDROID_HOME/platform-tools/adb"
           "$adb" start-server
