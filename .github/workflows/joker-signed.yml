@@ -42,7 +42,8 @@ jobs:
         run: |
           python3 .github/signing/signing_policy.py \
             --approve-signing "${{ inputs.approve_signing }}" \
-            --enable-five-user-routing "${{ inputs.enable_five_user_routing }}"
+            --enable-five-user-routing "${{ inputs.enable_five_user_routing }}" \
+            --enable-self-recovery "${{ inputs.enable_self_recovery }}"
       - name: Verify reviewed direct-app allowlist before build
         run: |
           python3 tools/shield/check_beta_routing_allowlist.py --self-test
@@ -146,7 +147,7 @@ jobs:
 
   sign:
     needs: build
-    if: github.ref == 'refs/heads/feature/joker-activation' && inputs.approve_signing == true && inputs.enable_five_user_routing == true
+    if: github.ref == 'refs/heads/feature/joker-activation' && inputs.approve_signing == true && inputs.enable_five_user_routing == true && inputs.enable_self_recovery == false
     environment: joker-production-signing
     runs-on: ubuntu-latest
     timeout-minutes: 15
