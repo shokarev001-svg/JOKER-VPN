@@ -20,6 +20,8 @@ def verify_manifest(text):
     application = root.find("application")
     if application is None or application.get(ANDROID + "allowBackup") != "false":
         raise ValueError("application backup must be disabled")
+    if application.get(ANDROID + "usesCleartextTraffic") != "false":
+        raise ValueError("cleartext traffic must be disabled")
     providers = application.findall("provider")
     if not providers:
         raise ValueError("provider identity missing")
@@ -49,6 +51,7 @@ def main():
         safe = {
             "invalid manifest XML", "unrecognized manifest package",
             "shared user identity is not allowed", "application backup must be disabled",
+            "cleartext traffic must be disabled",
             "provider identity missing",
             "provider authority missing", "duplicate provider authority",
             "provider authority is not package scoped", "unexpected provider authority set",
