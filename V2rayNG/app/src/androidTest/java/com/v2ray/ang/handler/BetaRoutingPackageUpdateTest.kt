@@ -4,7 +4,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.v2ray.ang.AppConfig.PREF_BYPASS_APPS
 import com.v2ray.ang.AppConfig.PREF_PER_APP_PROXY
 import com.v2ray.ang.AppConfig.PREF_PER_APP_PROXY_SET
+import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.SubscriptionItem
+import com.v2ray.ang.enums.EConfigType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,6 +16,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class BetaRoutingPackageUpdateTest {
     private val subscriptionId = "ci-package-update-subscription"
+    private val profileGuid = "ci-package-update-profile"
     private val membershipFingerprintKey = "CI_MEMBERSHIP_TOKEN_FINGERPRINT"
 
     private fun membershipFingerprint(): String {
@@ -60,6 +63,23 @@ class BetaRoutingPackageUpdateTest {
             )
         )
         assertTrue(subscriptionId in MmkvManager.decodeSubsList())
+
+        val storedProfileGuid = MmkvManager.encodeServerConfig(
+            profileGuid,
+            ProfileItem.create(EConfigType.VLESS).copy(
+                subscriptionId = subscriptionId,
+                remarks = "CI preserved profile",
+                server = "192.0.2.1",
+                serverPort = "443",
+                password = "ci-not-a-secret",
+                network = "tcp",
+                security = "tls",
+            )
+        )
+        assertEquals(profileGuid, storedProfileGuid)
+        MmkvManager.setSelectServer(profileGuid)
+        assertTrue(profileGuid in MmkvManager.decodeServerList(subscriptionId))
+        assertEquals(profileGuid, MmkvManager.getSelectServer())
     }
 
     @Test fun verifyUserChoiceAfterPackageUpdate() {
@@ -82,5 +102,17 @@ class BetaRoutingPackageUpdateTest {
         assertEquals("CI preserved subscription", subscription?.remarks)
         assertEquals("https://invalid.example/subscription", subscription?.url)
         assertEquals(4100026L, subscription?.lastUpdated)
+
+        val profile = MmkvManager.decodeServerConfig(profileGuid)
+        assertEquals(EConfigType.VLESS, profile?.configType)
+        assertEquals(subscriptionId, profile?.subscriptionId)
+        assertEquals("CI preserved profile", profile?.remarks)
+        assertEquals("192.0.2.1", profile?.server)
+        assertEquals("443", profile?.serverPort)
+        assertEquals("ci-not-a-secret", profile?.password)
+        assertEquals("tcp", profile?.network)
+        assertEquals("tls", profile?.security)
+        assertTrue(profileGuid in MmkvManager.decodeServerList(subscriptionId))
+        assertEquals(profileGuid, MmkvManager.getSelectServer())
     }
 }
