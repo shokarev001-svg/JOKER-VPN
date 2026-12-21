@@ -3,11 +3,11 @@ import unittest
 from manifest_identity import ANDROID, EXPECTED_AUTHORITIES, PACKAGE, verify_manifest
 
 
-def manifest(authorities=None, package=PACKAGE, extra=""):
+def manifest(authorities=None, package=PACKAGE, extra="", allow_backup="false"):
     provider = "" if authorities is None else (
         f'<provider android:name="x.Provider" android:authorities="{authorities}"/>')
     return (f'<manifest xmlns:android="{ANDROID[1:-1]}" package="{package}" {extra}>'
-            f'<application>{provider}</application></manifest>')
+            f'<application android:allowBackup="{allow_backup}">{provider}</application></manifest>')
 
 
 GOOD = ";".join(sorted(EXPECTED_AUTHORITIES))
@@ -22,6 +22,11 @@ class ManifestIdentityTests(unittest.TestCase):
                      manifest(GOOD, extra='android:sharedUserId="legacy"')):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 verify_manifest(text)
+
+    def test_rejects_enabled_missing_or_malformed_backup_policy(self):
+        for value in ("true", "", "False"):
+            with self.subTest(allow_backup=value), self.assertRaises(ValueError):
+                verify_manifest(manifest(GOOD, allow_backup=value))
 
     def test_rejects_missing_empty_duplicate_legacy_or_unreviewed_authority(self):
         first = sorted(EXPECTED_AUTHORITIES)[0]
