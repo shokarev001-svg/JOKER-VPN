@@ -17,7 +17,10 @@ def verify_manifest(text):
         raise ValueError("unrecognized manifest package")
     if root.get(ANDROID + "sharedUserId"):
         raise ValueError("shared user identity is not allowed")
-    providers = root.findall(".//provider")
+    application = root.find("application")
+    if application is None or application.get(ANDROID + "allowBackup") != "false":
+        raise ValueError("application backup must be disabled")
+    providers = application.findall("provider")
     if not providers:
         raise ValueError("provider identity missing")
     authorities = []
@@ -45,7 +48,8 @@ def main():
     except (OSError, ValueError) as error:
         safe = {
             "invalid manifest XML", "unrecognized manifest package",
-            "shared user identity is not allowed", "provider identity missing",
+            "shared user identity is not allowed", "application backup must be disabled",
+            "provider identity missing",
             "provider authority missing", "duplicate provider authority",
             "provider authority is not package scoped", "unexpected provider authority set",
         }
