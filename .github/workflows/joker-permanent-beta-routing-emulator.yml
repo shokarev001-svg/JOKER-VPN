@@ -137,6 +137,28 @@ jobs:
             -e class "$cls#prepareUserChoiceBeforePackageUpdate" \
             "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/prepare.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/prepare.txt"
+          # Isolate a signing conflict from version and manifest differences.
+          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          mismatch_dir=$(mktemp -d "$RUNNER_TEMP/routing-signature-mismatch.XXXXXX")
+          keytool -genkeypair -keystore "$mismatch_dir/test.p12" \
+            -storetype PKCS12 -storepass ci-test-only -alias mismatch \
+            -dname 'CN=JOKER Emulator Mismatch Fixture' -keyalg RSA -keysize 2048 -validity 1
+          "$apksigner" sign --ks "$mismatch_dir/test.p12" --ks-pass pass:ci-test-only \
+            --out "$mismatch_dir/candidate.apk" "${candidates[0]}"
+          "$apksigner" verify "$mismatch_dir/candidate.apk"
+          if mismatch_output=$("$adb" install -r "$mismatch_dir/candidate.apk" 2>&1); then
+            echo "Android unexpectedly accepted a candidate signed by an unrelated certificate" >&2
+            exit 1
+          fi
+          printf '%s\n' "$mismatch_output" | grep -F 'INSTALL_FAILED_UPDATE_INCOMPATIBLE'
+          baseline_version=$("$adb" shell dumpsys package "$pkg" |
+            sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1 | tr -d '\r')
+          test "$baseline_version" = "$old"
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-signature-conflict.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-signature-conflict.txt"
+
           "$adb" install -r "${candidates[0]}" | grep -Fx 'Success'
           "$adb" install -r "${tests[0]}" | grep -Fx 'Success'
           timeout 120 "$adb" shell am instrument -w -r \
