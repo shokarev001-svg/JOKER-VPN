@@ -155,6 +155,46 @@ class AccessTest(unittest.TestCase):
             self.sync()
         self.assertTrue(all(event[0] == 'remove' for event in self.xray.events[before:]))
 
+    def test_renewal_during_initial_xray_read_preserves_account(self):
+        self.redeem()
+        self.assertTrue(self.sync()['verified'])
+        email = email_for(next(iter(desired_users(self.path, self.now).values())))
+        self.now += DAY
+        original_users = self.xray.users
+
+        def users():
+            self.xray.users = original_users
+            self.redeem()
+            return original_users()
+
+        self.xray.users = users
+        self.xray.events.clear()
+        self.assertTrue(self.sync()['verified'])
+        self.assertIn(email, self.xray.current)
+        self.assertEqual(self.xray.events, [])
+
+    def test_renewal_during_expiry_cleanup_preserves_account(self):
+        self.redeem()
+        self.assertTrue(self.sync()['verified'])
+        email = email_for(next(iter(desired_users(self.path, self.now).values())))
+        original_users = self.xray.users
+        reads = 0
+
+        def users():
+            nonlocal reads
+            reads += 1
+            if reads == 3:
+                self.now += DAY
+            elif reads == 4:
+                self.redeem()
+            return original_users()
+
+        self.xray.users = users
+        self.xray.events.clear()
+        self.assertTrue(self.sync()['verified'])
+        self.assertIn(email, self.xray.current)
+        self.assertEqual(self.xray.events, [])
+
     def test_expiry_during_final_xray_read_requires_retry(self):
         self.redeem()
         identity = next(iter(desired_users(self.path, self.now).values()))

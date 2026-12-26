@@ -125,9 +125,18 @@ def reconcile(database, xray, apply=False, clock=time.time):
                'managed_in_xray': len(actual), 'add': len(add), 'remove': len(remove)}
     if not apply:
         return summary
-    for email in sorted(remove):
-        xray.remove(email)
-    if remove & xray.users():
+
+    def remove_if_inactive(emails):
+        attempted = set()
+        for email in sorted(emails):
+            # The subscription can renew while Xray reads or prior removals run.
+            if email not in desired_users(database, int(clock())):
+                xray.remove(email)
+                attempted.add(email)
+        return attempted
+
+    attempted = remove_if_inactive(remove)
+    if attempted & xray.users():
         raise SyncError('Removal not confirmed; additions skipped')
     # Re-read after revocations; subscriptions can expire while API calls run.
     desired = desired_users(database, int(clock()))
@@ -140,8 +149,7 @@ def reconcile(database, xray, apply=False, clock=time.time):
     final_actual = {e for e in xray.users() if MANAGED.fullmatch(e)}
     # Catch expiry during addition, and refuse a false successful result from CLI
     # commands that can return exit code zero after an individual API failure.
-    for email in sorted(final_actual - final_desired.keys()):
-        xray.remove(email)
+    remove_if_inactive(final_actual - final_desired.keys())
     # Take the last ledger snapshot after the potentially slow Xray read.
     # An expiry or renewal during that read must not produce verified=True.
     verified_actual = {e for e in xray.users() if MANAGED.fullmatch(e)}
