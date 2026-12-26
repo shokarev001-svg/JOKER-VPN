@@ -144,6 +144,21 @@ def recover_activation():
         return "state_error"
 
 
+def write_health_report(report):
+    """Publish a complete report without sharing a temporary file with other runs."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=STATE,
+                                         prefix=".health-", delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(report, handle, ensure_ascii=True)
+            handle.write("\n")
+        os.replace(temporary, STATE / "health.json")
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def health(recover=False):
     checks = {}
     recovery = "not_requested"
@@ -184,9 +199,7 @@ def health(recover=False):
               "scope": "VPS-local; not an external VPN handshake",
               "checks": checks, "metrics": m, "active_subscriptions": count, "recovery": recovery,
               "endpoint_reachability": reachability}
-    tmp = STATE / "health.tmp"
-    tmp.write_text(json.dumps(report, ensure_ascii=True) + "\n")
-    os.replace(tmp, STATE / "health.json")
+    write_health_report(report)
     print(json.dumps(report, sort_keys=True))
     return 0 if all(checks.values()) else 1
 

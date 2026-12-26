@@ -1,5 +1,6 @@
 import contextlib
 import http.server
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -136,6 +137,41 @@ class ShieldTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_concurrent_health_publications_do_not_share_temporary_files(self):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            first = {"status": "OK"}
+            second = {"status": "DEGRADED"}
+            replace = m.os.replace
+            temporary_paths = []
+
+            def overlapping_replace(source, destination):
+                temporary_paths.append(Path(source))
+                if len(temporary_paths) == 1:
+                    m.write_health_report(second)
+                    self.assertEqual(json.loads(destination.read_text()), second)
+                replace(source, destination)
+
+            with patch.object(m, "STATE", directory), \
+                 patch.object(m.os, "replace", side_effect=overlapping_replace):
+                m.write_health_report(first)
+            self.assertEqual(len(set(temporary_paths)), 2)
+            self.assertEqual(json.loads((directory / "health.json").read_text()), first)
+            self.assertEqual(list(directory.iterdir()), [directory / "health.json"])
+
+    def test_failed_health_publication_keeps_previous_report(self):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            report = directory / "health.json"
+            with patch.object(m, "STATE", directory):
+                m.write_health_report({"status": "OK"})
+                before = report.read_bytes()
+                with patch.object(m.os, "replace", side_effect=OSError):
+                    with self.assertRaises(OSError):
+                        m.write_health_report({"status": "DEGRADED"})
+            self.assertEqual(report.read_bytes(), before)
+            self.assertEqual(list(directory.iterdir()), [report])
 
     def test_recovery_serializes_concurrent_attempts_and_keeps_cooldown(self):
         with tempfile.TemporaryDirectory() as work:
