@@ -1,0 +1,144 @@
+name: JOKER Permanent beta unsigned preflight
+on:
+  pull_request:
+    paths:
+      - '.github/signing/**'
+      - '.github/workflows/joker-permanent-beta-unsigned-preflight.yml'
+      - '.github/workflows/joker-signed.yml'
+      - 'docs/beta-five-routing-allowlist.json'
+      - 'tools/shield/check_beta_routing_allowlist.py'
+      - 'V2rayNG/app/build.gradle.kts'
+      - 'V2rayNG/app/src/main/AndroidManifest.xml'
+      - 'V2rayNG/app/src/main/res/xml/network_security_config.xml'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/handler/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/**'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/ui/membership/**'
+      - 'V2rayNG/app/src/test/java/com/v2ray/ang/ui/membership/**'
+permissions:
+  contents: read
+jobs:
+  unsigned-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      JOKER_ACTIVATION_URL: https://195.133.20.123:8444
+      JOKER_SUPPORT_ENABLED: "false"
+      ORG_GRADLE_PROJECT_jokerSelfRecovery: "false"
+      ORG_GRADLE_PROJECT_jokerFiveUserRouting: "true"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify release policies without approving signing
+        run: |
+          python3 .github/signing/signing_policy.py \
+            --approve-signing false --enable-five-user-routing true --enable-self-recovery false
+          python3 tools/shield/check_beta_routing_allowlist.py --self-test
+          python3 tools/shield/check_beta_routing_allowlist.py \
+            --manifest docs/beta-five-routing-allowlist.json \
+            --kotlin V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt
+          python3 .github/signing/network_security.py \
+            V2rayNG/app/src/main/res/xml/network_security_config.xml
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Prepare native dependencies
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -R libs/. V2rayNG/app/libs/
+          TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
+          curl --fail --location --retry 3 \
+            "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar" \
+            --output V2rayNG/app/libs/libv2ray.aar
+          test -s V2rayNG/app/libs/libv2ray.aar
+      - name: Prepare permanent identity with next safe test version
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p = Path("V2rayNG/app/build.gradle.kts")
+          text = p.read_text()
+          old = 'applicationId = "com.joker.vpn"'
+          assert text.count(old) == 1
+          text = text.replace(old, 'applicationId = "com.joker.vpn.app"')
+          text, count = re.subn(r"versionCode = \d+", "versionCode = 100027", text, count=1)
+          assert count == 1
+          p.write_text(text)
+          p = Path("V2rayNG/app/src/main/res/xml/shortcuts.xml")
+          text = p.read_text()
+          old = 'android:targetPackage="com.v2ray.ang"'
+          assert old in text
+          p.write_text(text.replace(old, 'android:targetPackage="com.joker.vpn.app"'))
+          PY
+      - name: Compile, test and assemble unsigned ARM64 release
+        working-directory: V2rayNG
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:compilePlaystoreDebugKotlin :app:testPlaystoreDebugUnitTest \
+            --tests '*Membership*Test' --no-daemon
+          ./gradlew :app:assemblePlaystoreRelease -PABI_FILTERS=arm64-v8a --no-daemon
+      - name: Verify unsigned release identity and policy
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find V2rayNG/app/build/outputs/apk/playstore/release -name '*arm64-v8a.apk')
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          test -s "$apk"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/unsigned-badging.txt"
+          grep -q "^package: name='com.joker.vpn.app' versionCode='4100027'" "$RUNNER_TEMP/unsigned-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/unsigned-badging.txt"; then
+            echo "Refusing debuggable release" >&2
+            exit 1
+          fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" \
+            > "$RUNNER_TEMP/unsigned-manifest.xml"
+          "$tools/aapt2" dump resources "$apk" > "$RUNNER_TEMP/unsigned-resources.txt"
+          network_path=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources value --config default --name network_security_config --type xml "$apk")
+          case "$network_path" in
+            /res/*.xml|res/*.xml) ;;
+            *) echo "Refusing unexpected compiled network policy path" >&2; exit 1 ;;
+          esac
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml --file "$network_path" "$apk" \
+            > "$RUNNER_TEMP/compiled-network-security.xml"
+          python3 .github/signing/network_security.py "$RUNNER_TEMP/compiled-network-security.xml"
+          python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/unsigned-manifest.xml" \
+            --resources "$RUNNER_TEMP/unsigned-resources.txt"
+          keytool -genkeypair -alias disposable -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Disposable CI" -storetype PKCS12 -keystore "$RUNNER_TEMP/disposable-ci.p12" -storepass disposable -keypass disposable >/dev/null 2>&1
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/disposable-ci.p12" --ks-key-alias disposable --ks-pass pass:disposable --key-pass pass:disposable --out "$RUNNER_TEMP/disposable-signed.apk" "$apk"
+          "$tools/apksigner" verify --verbose "$RUNNER_TEMP/disposable-signed.apk" >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$RUNNER_TEMP/disposable-signed.apk" > "$RUNNER_TEMP/disposable-signed-manifest.xml"
+          "$tools/aapt2" dump resources "$RUNNER_TEMP/disposable-signed.apk" > "$RUNNER_TEMP/disposable-signed-resources.txt"
+          signed_network_path=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources value --config default --name network_security_config --type xml "$RUNNER_TEMP/disposable-signed.apk")
+          case "$signed_network_path" in
+            /res/*.xml|res/*.xml) ;;
+            *) echo "Refusing unexpected disposable-signed network policy path" >&2; exit 1 ;;
+          esac
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml --file "$signed_network_path" "$RUNNER_TEMP/disposable-signed.apk" > "$RUNNER_TEMP/disposable-signed-network-security.xml"
+          python3 .github/signing/network_security.py "$RUNNER_TEMP/disposable-signed-network-security.xml"
+          python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/disposable-signed-manifest.xml" --resources "$RUNNER_TEMP/disposable-signed-resources.txt"
+          rm -f "$RUNNER_TEMP/disposable-ci.p12" "$RUNNER_TEMP/disposable-signed.apk"
+          python3 - <<'PY'
+          from pathlib import Path
+          files = list(Path("V2rayNG/app/build/generated").rglob("BuildConfig.java"))
+          release = [p for p in files if "playstore" in str(p).lower() and "release" in str(p).lower()]
+          assert release
+          for path in release:
+              text = path.read_text()
+              assert "JOKER_FIVE_USER_ROUTING = true;" in text
+              assert "JOKER_SELF_RECOVERY = false;" in text
+              assert 'JOKER_ACTIVATION_URL = "https://195.133.20.123:8444"' in text
+          print("Unsigned permanent release policy verified; no key restored and no artifact uploaded.")
+          PY
