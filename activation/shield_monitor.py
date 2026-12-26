@@ -56,9 +56,13 @@ def api(host, port, tls=False):
             conn.close()
 
 
+def active_member_count(db):
+    return db.execute("SELECT COUNT(*) FROM members WHERE expires > ?", (int(time.time()),)).fetchone()[0]
+
+
 def db_counts(path=DB):
     with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
-        return db.execute("SELECT COUNT(*) FROM members WHERE expires > ?", (int(time.time()),)).fetchone()[0]
+        return active_member_count(db)
 
 
 def metrics():
@@ -271,6 +275,8 @@ def backup(source=DB, directory=STATE / "backups", keep=7):
                 src.backup(dst, pages=128, sleep=0.1)
                 if dst.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise sqlite3.DatabaseError("backup integrity")
+                # A physically valid SQLite file can still be the wrong database.
+                active_member_count(dst)
             finally:
                 dst.close()
         finally:

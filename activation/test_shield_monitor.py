@@ -162,6 +162,28 @@ class ShieldTests(unittest.TestCase):
                 m.backup(source, root / "backups")
             self.assertEqual(list(good.parent.iterdir()), [good])
 
+    def test_unrelated_sqlite_database_cannot_displace_last_ledger(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / "source.sqlite3"
+            unrelated = root / "unrelated.sqlite3"
+            folder = root / "backups"
+            with contextlib.closing(sqlite3.connect(source)) as db:
+                db.execute("CREATE TABLE members (expires INTEGER)")
+                db.execute("INSERT INTO members VALUES (9999999999)")
+                db.commit()
+            previous = m.backup(source, folder, keep=1)
+            with contextlib.closing(sqlite3.connect(unrelated)) as db:
+                db.execute("CREATE TABLE settings (value INTEGER)")
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            with self.assertRaises(sqlite3.DatabaseError):
+                m.backup(unrelated, folder, keep=1)
+            self.assertEqual(list(folder.iterdir()), [previous])
+            self.assertEqual(m.db_counts(previous), 1)
+            latest = m.backup(source, folder, keep=1)
+            self.assertEqual(list(folder.iterdir()), [latest])
+            self.assertEqual(m.db_counts(latest), 1)
+
     def test_endpoint_report_all_tcp_combinations(self):
         cases = [
             (True, True, "both_tcp_reachable"),
