@@ -131,9 +131,12 @@ def main(argv=None):
                                 check=True, text=True, capture_output=True, timeout=15)
         endpoint = public_endpoint(json.loads(result.stdout), args.host, derive_public_key)
         if read_only:
-            report = profile_report(endpoint, json.loads(path.read_text()),
-                read_member_rows(args.database),
-                json.loads(Xray().api('inbounduser', ['-tag=joker-vless'])), int(time.time()))
+            saved = json.loads(path.read_text())
+            runtime = json.loads(Xray().api('inbounduser', ['-tag=joker-vless']))
+            # Read the ledger after the slow runtime request so a concurrent
+            # activation or renewal does not get compared against old ledger rows.
+            rows = read_member_rows(args.database)
+            report = profile_report(endpoint, saved, rows, runtime, int(time.time()))
             print('MODE=READ_ONLY')
             for key, value in report.items():
                 display = str(value).lower() if isinstance(value, bool) else str(value)
