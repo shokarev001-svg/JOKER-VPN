@@ -66,6 +66,28 @@ def health_summary(path, now=None, max_age=240):
         report = json.loads(raw)
         if type(report) is not dict or report.get("status") not in ("OK", "DEGRADED"):
             return None
+        checked_at = None
+        if "endpoint_reachability" in report:
+            reachability = report["endpoint_reachability"]
+            checked_at = reachability.get("checked_at_unix") if type(reachability) is dict else None
+            if type(checked_at) is not int or checked_at <= 0:
+                return None
+            age = max(age, now - checked_at)
+            if checked_at > now:
+                return {"state": "stale", "checks": {}}
+        if "observation_started_unix_ns" in report:
+            started_ns = report["observation_started_unix_ns"]
+            if type(started_ns) is not int or started_ns <= 0:
+                return None
+            # Endpoint timestamps have whole-second precision.
+            started = started_ns // 1_000_000_000
+            if started <= 0 or (checked_at is not None and started > checked_at):
+                return None
+            if started > now:
+                return {"state": "stale", "checks": {}}
+            age = max(age, now - started)
+        if age > max_age:
+            return {"state": "stale", "checks": {}}
         source_checks = report.get("checks")
         if type(source_checks) is not dict:
             return None

@@ -60,6 +60,27 @@ class ControlStatusTests(unittest.TestCase):
             self.assertEqual(health_summary(self.health_file(age), self.now)["state"], "stale")
         self.assertIsNone(health_summary(self.health_file(checks={"activation_service": True}), self.now))
 
+    def test_recent_copy_does_not_make_old_observations_fresh(self):
+        path = self.health_file(checks=dict(activation_service=True, xray_container=True,
+                               sync_recent=True, primary_local_tcp=True, primary_api_https=True))
+        report = json.loads(path.read_text())
+        def store(endpoint_timestamp, started_timestamp):
+            report["endpoint_reachability"] = {"checked_at_unix": endpoint_timestamp}
+            report["observation_started_unix_ns"] = started_timestamp
+            path.write_text(json.dumps(report))
+            os.utime(path, (self.now, self.now))
+
+        store(self.now - 241, (self.now - 241) * 1_000_000_000)
+        self.assertEqual(health_summary(path, self.now)["state"], "stale")
+        store(self.now, (self.now - 241) * 1_000_000_000)
+        self.assertEqual(health_summary(path, self.now)["state"], "stale")
+        store(self.now, (self.now - 30) * 1_000_000_000)
+        self.assertEqual(health_summary(path, self.now)["age_seconds"], 30)
+        store(self.now, (self.now + 1) * 1_000_000_000)
+        self.assertIsNone(health_summary(path, self.now))
+        store(self.now + 1, self.now * 1_000_000_000)
+        self.assertEqual(health_summary(path, self.now)["state"], "stale")
+
     def test_unsafe_or_oversized_health_rejected(self):
         path = self.health_file()
         path.chmod(0o644)
