@@ -5,8 +5,14 @@ from manifest_identity import ANDROID, EXPECTED_AUTHORITIES, PACKAGE, compiled_n
 
 def manifest(authorities=None, package=PACKAGE, extra="", allow_backup="false", uses_cleartext="false",
              network_config="@xml/network_security_config"):
-    provider = "" if authorities is None else (
-        f'<provider android:name="x.Provider" android:authorities="{authorities}"/>')
+    provider = ""
+    if authorities is not None:
+        for authority in authorities.split(";"):
+            name = ("androidx.startup.InitializationProvider" if authority.endswith(".androidx-startup")
+                    else "androidx.core.content.FileProvider")
+            grant = ' android:grantUriPermissions="true"' if authority.endswith(".cache") else ""
+            provider += (f'<provider android:name="{name}" android:authorities="{authority}" '
+                         f'android:exported="false"{grant}/>')
     return (f'<manifest xmlns:android="{ANDROID[1:-1]}" package="{package}" {extra}>'
             f'<application android:allowBackup="{allow_backup}" android:usesCleartextTraffic="{uses_cleartext}" '
             f'android:networkSecurityConfig="{network_config}">'
@@ -79,6 +85,30 @@ class ManifestIdentityTests(unittest.TestCase):
                             GOOD + ";" + PACKAGE + ".unreviewed"):
             with self.subTest(authorities=authorities), self.assertRaises(ValueError):
                 verify_manifest(manifest(authorities))
+
+    def test_rejects_unreviewed_provider_properties_with_identical_authorities(self):
+        reviewed = manifest(GOOD)
+        changes = (
+            ('android:exported="false"', 'android:exported="true"', "provider must not be exported"),
+            (' android:exported="false"', '', "provider must not be exported"),
+            ('androidx.startup.InitializationProvider', 'x.Provider', "unexpected provider implementation"),
+            (' android:grantUriPermissions="true"', '', "unexpected provider URI grant policy"),
+            ('android:name="androidx.startup.InitializationProvider"',
+             'android:name="androidx.startup.InitializationProvider" android:grantUriPermissions="true"',
+             "unexpected provider URI grant policy"),
+        )
+        for before, after, error in changes:
+            with self.subTest(error=error, replacement=after), self.assertRaisesRegex(ValueError, error):
+                verify_manifest(reviewed.replace(before, after, 1))
+
+    def test_rejects_combining_reviewed_authorities_under_one_provider(self):
+        text = manifest(GOOD)
+        start = text.index("<provider")
+        end = text.index("</application>")
+        provider = (f'<provider android:name="androidx.core.content.FileProvider" '
+                    f'android:authorities="{GOOD}" android:exported="false" android:grantUriPermissions="true"/>')
+        with self.assertRaisesRegex(ValueError, "single reviewed authority"):
+            verify_manifest(text[:start] + provider + text[end:])
 
     def test_rejects_malformed_xml(self):
         with self.assertRaises(ValueError):

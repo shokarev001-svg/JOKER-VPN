@@ -6,7 +6,11 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "com.joker.vpn.app"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
-EXPECTED_AUTHORITIES = frozenset({PACKAGE + ".androidx-startup", PACKAGE + ".cache"})
+EXPECTED_PROVIDERS = {
+    PACKAGE + ".androidx-startup": ("androidx.startup.InitializationProvider", "false"),
+    PACKAGE + ".cache": ("androidx.core.content.FileProvider", "true"),
+}
+EXPECTED_AUTHORITIES = frozenset(EXPECTED_PROVIDERS)
 
 
 def verify_manifest(text, allowed_network_configs=None):
@@ -42,6 +46,17 @@ def verify_manifest(text, allowed_network_configs=None):
         raise ValueError("provider authority is not package scoped")
     if frozenset(authorities) != EXPECTED_AUTHORITIES:
         raise ValueError("unexpected provider authority set")
+    for provider in providers:
+        authority = provider.get(ANDROID + "authorities")
+        if authority not in EXPECTED_PROVIDERS:
+            raise ValueError("provider must declare a single reviewed authority")
+        name, grant_uri_permissions = EXPECTED_PROVIDERS[authority]
+        if provider.get(ANDROID + "name") != name:
+            raise ValueError("unexpected provider implementation")
+        if provider.get(ANDROID + "exported") != "false":
+            raise ValueError("provider must not be exported")
+        if provider.get(ANDROID + "grantUriPermissions", "false") != grant_uri_permissions:
+            raise ValueError("unexpected provider URI grant policy")
     return len(authorities)
 
 
@@ -78,6 +93,9 @@ def main():
             "provider identity missing",
             "provider authority missing", "duplicate provider authority",
             "provider authority is not package scoped", "unexpected provider authority set",
+            "provider must declare a single reviewed authority",
+            "unexpected provider implementation", "provider must not be exported",
+            "unexpected provider URI grant policy",
         }
         reason = str(error) if isinstance(error, ValueError) and str(error) in safe else type(error).__name__
         print("MANIFEST_IDENTITY_FAILED: " + reason)
