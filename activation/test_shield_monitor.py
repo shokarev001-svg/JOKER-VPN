@@ -1,8 +1,10 @@
 import contextlib
 import http.server
 import json
+import os
 from pathlib import Path
 import sqlite3
+import stat
 import tempfile
 import threading
 import unittest
@@ -49,6 +51,45 @@ class ShieldTests(unittest.TestCase):
             result = m.backup(source, folder, keep=1)
             self.assertTrue(result.is_file())
             self.assertTrue(all(path.read_bytes() == b"fixture" for path in unrelated))
+
+    def test_backup_sync_failure_preserves_previous_copy_until_retry(self):
+        for fail_directory_sync in (False, True):
+            with self.subTest(fail_directory_sync=fail_directory_sync), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                source = root / "source.sqlite3"
+                with contextlib.closing(sqlite3.connect(source)) as db:
+                    db.execute("CREATE TABLE members (expires INTEGER)")
+                    db.execute("INSERT INTO members VALUES (1)")
+                    db.commit()
+                folder = root / "backups"
+                previous = m.backup(source, folder, keep=1)
+                with contextlib.closing(sqlite3.connect(source)) as db:
+                    db.execute("UPDATE members SET expires = 2")
+                    db.commit()
+
+                sync = os.fsync
+                synced = []
+
+                def fail_sync(fd):
+                    is_directory = stat.S_ISDIR(os.fstat(fd).st_mode)
+                    synced.append(is_directory)
+                    if is_directory == fail_directory_sync:
+                        raise OSError("simulated sync failure")
+                    sync(fd)
+
+                with patch.object(m.os, "fsync", side_effect=fail_sync):
+                    with self.assertRaisesRegex(OSError, "simulated sync failure"):
+                        m.backup(source, folder, keep=1)
+
+                self.assertEqual(synced, [False, True] if fail_directory_sync else [False])
+                self.assertEqual(len(m.scheduled_backups(folder)), 2 if fail_directory_sync else 1)
+                self.assertEqual(list(folder.glob(".ledger-*")), [])
+                with contextlib.closing(sqlite3.connect(previous)) as db:
+                    self.assertEqual(db.execute("SELECT expires FROM members").fetchone(), (1,))
+                latest = m.backup(source, folder, keep=1)
+                self.assertEqual(m.scheduled_backups(folder), [latest])
+                with contextlib.closing(sqlite3.connect(latest)) as db:
+                    self.assertEqual(db.execute("SELECT expires FROM members").fetchone(), (2,))
 
     def test_backup_freshness_ignores_unrecognized_names(self):
         with tempfile.TemporaryDirectory() as work:

@@ -264,7 +264,15 @@ def backup(source=DB, directory=STATE / "backups", keep=7):
         finally:
             src.close()
         target = directory / ("ledger-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ".sqlite3")
+        with tmp.open("rb") as snapshot:
+            os.fsync(snapshot.fileno())
         os.replace(tmp, target)
+        # Keep older copies until the new name is durable.
+        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
         # A future-dated file after a clock correction must not displace
         # the backup just validated and published by this run.
         retained = [path for path in scheduled_backups(directory) if path.name <= target.name]
