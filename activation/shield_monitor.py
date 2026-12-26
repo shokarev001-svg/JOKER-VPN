@@ -2,10 +2,12 @@
 import argparse
 import contextlib
 import datetime
+import fcntl
 import http.client
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import sqlite3
@@ -74,6 +76,24 @@ def metrics():
             "disk_free_pct": round(100 * disk.free / disk.total, 1)}
 
 
+BACKUP_NAME = re.compile(r"ledger-[0-9]{8}T[0-9]{12}Z\.sqlite3")
+BACKUP_STAMP_FORMAT = "ledger-%Y%m%dT%H%M%S%fZ.sqlite3"
+
+
+def scheduled_backups(directory):
+    """List only filenames that this scheduled backup writer can produce."""
+    candidates = []
+    for path in directory.glob("ledger-*.sqlite3"):
+        if not BACKUP_NAME.fullmatch(path.name):
+            continue
+        try:
+            datetime.datetime.strptime(path.name, BACKUP_STAMP_FORMAT)
+        except ValueError:
+            continue
+        candidates.append(path)
+    return sorted(candidates, reverse=True)
+
+
 def backup_fresh(directory, now=None, max_age=36 * 3600):
     """Check that the latest scheduled backup is recent and protected, not its contents."""
     now = time.time() if now is None else now
@@ -81,14 +101,14 @@ def backup_fresh(directory, now=None, max_age=36 * 3600):
         mode = directory.lstat().st_mode
         if not stat.S_ISDIR(mode) or mode & 0o077:
             return False
-        candidates = sorted(directory.glob("ledger-*.sqlite3"), reverse=True)
+        candidates = scheduled_backups(directory)
         if not candidates:
             return False
         latest = candidates[0]
         meta = latest.lstat()
         if not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o077 or meta.st_size <= 0:
             return False
-        stamp = datetime.datetime.strptime(latest.name, "ledger-%Y%m%dT%H%M%S%fZ.sqlite3")
+        stamp = datetime.datetime.strptime(latest.name, BACKUP_STAMP_FORMAT)
         age = now - stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
         return 0 <= age <= max_age
     except (OSError, ValueError):
@@ -121,36 +141,87 @@ def endpoint_report():
             "checked_at_unix": int(time.time())}
 
 
+def recover_activation():
+    """Request at most one start per cooldown for a confirmed local failure."""
+    try:
+        with (STATE / "recovery.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "busy"
+            if service("joker-activation.service") != "failed":
+                return "failure_no_longer_confirmed"
+            marker = STATE / "last-recovery"
+            last = int(marker.read_text()) if marker.exists() else 0
+            now = int(time.time())
+            if now - last < 600:
+                return "cooldown"
+            marker.write_text(str(now))
+            rc, _ = command("systemctl", "start", "joker-activation.service")
+            return "start_requested" if rc == 0 else "start_failed"
+    except (OSError, ValueError):
+        return "state_error"
+
+
+def write_health_report(report):
+    """Publish a complete report without sharing a temporary file with other runs."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=STATE,
+                                         prefix=".health-", delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(report, handle, ensure_ascii=True)
+            handle.write("\n")
+        destination = STATE / "health.json"
+        with (STATE / "health-publish.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                previous = json.loads(destination.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                previous = {}
+            started = report["observation_started_unix_ns"]
+            prior = previous.get("observation_started_unix_ns") if isinstance(previous, dict) else None
+            if type(prior) is int and started < prior <= time.time_ns():
+                return False
+            os.replace(temporary, destination)
+            return True
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def sync_service_checks():
+    # Keep Result and the exit timestamp from the same systemd status reply.
+    rc, output = command("systemctl", "show", "joker-vpn-sync.service",
+                         "-p", "ActiveState", "-p", "Result",
+                         "-p", "ExecMainExitTimestampMonotonic")
+    if rc != 0:
+        return False, False
+    properties = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+    if properties.get("ActiveState") not in {"inactive", "failed"}:
+        return False, False
+    try:
+        stamp = int(properties.get("ExecMainExitTimestampMonotonic", ""))
+    except ValueError:
+        return False, False
+    age = time.monotonic_ns() // 1000 - stamp
+    success = properties["ActiveState"] == "inactive" and properties.get("Result") == "success"
+    return success, stamp > 0 and 0 <= age <= 180_000_000
+
+
 def health(recover=False):
+    observation_started = time.time_ns()
     checks = {}
     recovery = "not_requested"
-    activation = service("joker-activation.service")
-    if recover and activation == "failed":
-        marker = STATE / "last-recovery"
-        try:
-            last = int(marker.read_text()) if marker.exists() else 0
-            if int(time.time()) - last >= 600:
-                marker.write_text(str(int(time.time())))
-                rc, _ = command("systemctl", "start", "joker-activation.service")
-                recovery = "start_requested" if rc == 0 else "start_failed"
-            else:
-                recovery = "cooldown"
-        except (OSError, ValueError):
-            recovery = "state_error"
+    if recover and service("joker-activation.service") == "failed":
+        recovery = recover_activation()
     checks["activation_service"] = service("joker-activation.service") == "active"
     checks["docker"] = service("docker.service") == "active"
     checks["xray_container"] = command("docker", "inspect", "-f", "{{.State.Running}}", "amnezia-xray") == (0, "true")
     checks["sync_timer"] = service("joker-vpn-sync.timer") == "active"
     checks["backup_timer"] = service("joker-shield-backup.timer") == "active"
     checks["backup_recent_protected"] = backup_fresh(STATE / "backups")
-    rc, result = command("systemctl", "show", "joker-vpn-sync.service", "-p", "Result", "--value")
-    checks["sync_last_result"] = rc == 0 and result == "success"
-    rc, stamp = command("systemctl", "show", "joker-vpn-sync.service", "-p", "ExecMainExitTimestampMonotonic", "--value")
-    try:
-        age = time.clock_gettime(time.CLOCK_MONOTONIC) - int(stamp) / 1000000
-        checks["sync_recent"] = rc == 0 and int(stamp) > 0 and 0 <= age <= 180
-    except ValueError:
-        checks["sync_recent"] = False
+    checks["sync_last_result"], checks["sync_recent"] = sync_service_checks()
     reachability = endpoint_report()
     for label, endpoint in reachability["endpoints"].items():
         checks[label + "_local_tcp"] = endpoint["tcp_443"]
@@ -169,12 +240,13 @@ def health(recover=False):
     checks["disk_headroom"] = m["disk_free_mib"] >= 256 and m["disk_free_pct"] >= 5
     checks["load_headroom"] = m["load_1m"] <= 2 * m["cpu_count"]
     report = {"status": "OK" if all(checks.values()) else "DEGRADED",
+              "observation_started_unix_ns": observation_started,
               "scope": "VPS-local; not an external VPN handshake",
               "checks": checks, "metrics": m, "active_subscriptions": count, "recovery": recovery,
               "endpoint_reachability": reachability}
-    tmp = STATE / "health.tmp"
-    tmp.write_text(json.dumps(report, ensure_ascii=True) + "\n")
-    os.replace(tmp, STATE / "health.json")
+    if not write_health_report(report):
+        print("SHIELD_REPORT_SUPERSEDED")
+        return 1
     print(json.dumps(report, sort_keys=True))
     return 0 if all(checks.values()) else 1
 
@@ -204,9 +276,20 @@ def backup(source=DB, directory=STATE / "backups", keep=7):
         finally:
             src.close()
         target = directory / ("ledger-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ".sqlite3")
+        with tmp.open("rb") as snapshot:
+            os.fsync(snapshot.fileno())
         os.replace(tmp, target)
-        for old in sorted(directory.glob("ledger-*.sqlite3"), reverse=True)[keep:]:
-            old.unlink()
+        # Keep older copies until the new name is durable.
+        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        # A future-dated file after a clock correction must not displace
+        # the backup just validated and published by this run.
+        retained = [path for path in scheduled_backups(directory) if path.name <= target.name]
+        for old in retained[keep:]:
+            old.unlink(missing_ok=True)
         return target
     finally:
         tmp.unlink(missing_ok=True)

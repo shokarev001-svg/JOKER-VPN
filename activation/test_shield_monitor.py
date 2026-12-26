@@ -1,7 +1,10 @@
 import contextlib
 import http.server
+import json
+import os
 from pathlib import Path
 import sqlite3
+import stat
 import tempfile
 import threading
 import unittest
@@ -29,6 +32,75 @@ class ShieldTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM members").fetchone(), (1,))
             self.assertEqual(source.read_bytes(), original)
             self.assertEqual(m.db_counts(source), 1)
+
+    def test_backup_retention_ignores_unrecognized_and_future_files(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / "source.sqlite3"
+            with contextlib.closing(sqlite3.connect(source)) as db:
+                db.execute("CREATE TABLE members (expires INTEGER)")
+                db.commit()
+            folder = root / "backups"
+            folder.mkdir(mode=0o700)
+            unrelated = [folder / "ledger-manual.sqlite3",
+                         folder / "ledger-99990101T000000000000Z.sqlite3",
+                         folder / "ledger-99999999T000000000000Z.sqlite3"]
+            for path in unrelated:
+                path.write_bytes(b"fixture")
+                path.chmod(0o600)
+            result = m.backup(source, folder, keep=1)
+            self.assertTrue(result.is_file())
+            self.assertTrue(all(path.read_bytes() == b"fixture" for path in unrelated))
+
+    def test_backup_sync_failure_preserves_previous_copy_until_retry(self):
+        for fail_directory_sync in (False, True):
+            with self.subTest(fail_directory_sync=fail_directory_sync), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                source = root / "source.sqlite3"
+                with contextlib.closing(sqlite3.connect(source)) as db:
+                    db.execute("CREATE TABLE members (expires INTEGER)")
+                    db.execute("INSERT INTO members VALUES (1)")
+                    db.commit()
+                folder = root / "backups"
+                previous = m.backup(source, folder, keep=1)
+                with contextlib.closing(sqlite3.connect(source)) as db:
+                    db.execute("UPDATE members SET expires = 2")
+                    db.commit()
+
+                sync = os.fsync
+                synced = []
+
+                def fail_sync(fd):
+                    is_directory = stat.S_ISDIR(os.fstat(fd).st_mode)
+                    synced.append(is_directory)
+                    if is_directory == fail_directory_sync:
+                        raise OSError("simulated sync failure")
+                    sync(fd)
+
+                with patch.object(m.os, "fsync", side_effect=fail_sync):
+                    with self.assertRaisesRegex(OSError, "simulated sync failure"):
+                        m.backup(source, folder, keep=1)
+
+                self.assertEqual(synced, [False, True] if fail_directory_sync else [False])
+                self.assertEqual(len(m.scheduled_backups(folder)), 2 if fail_directory_sync else 1)
+                self.assertEqual(list(folder.glob(".ledger-*")), [])
+                with contextlib.closing(sqlite3.connect(previous)) as db:
+                    self.assertEqual(db.execute("SELECT expires FROM members").fetchone(), (1,))
+                latest = m.backup(source, folder, keep=1)
+                self.assertEqual(m.scheduled_backups(folder), [latest])
+                with contextlib.closing(sqlite3.connect(latest)) as db:
+                    self.assertEqual(db.execute("SELECT expires FROM members").fetchone(), (2,))
+
+    def test_backup_freshness_ignores_unrecognized_names(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            now = 1767225600
+            stamp = m.datetime.datetime.fromtimestamp(now - 3600, m.datetime.timezone.utc)
+            fresh = folder / ("ledger-" + stamp.strftime("%Y%m%dT%H%M%S%fZ") + ".sqlite3")
+            fresh.write_bytes(b"fixture")
+            fresh.chmod(0o600)
+            (folder / "ledger-manual.sqlite3").write_bytes(b"fixture")
+            self.assertTrue(m.backup_fresh(folder, now))
 
     def test_backup_freshness_permissions_and_future_dates(self):
         with tempfile.TemporaryDirectory() as work:
@@ -136,6 +208,114 @@ class ShieldTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_late_older_health_publication_keeps_newer_observation(self):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            first = {"status": "OK", "observation_started_unix_ns": 10}
+            second = {"status": "DEGRADED", "observation_started_unix_ns": 20}
+            dump = json.dump
+            temporary_paths = []
+
+            def overlapping_dump(report, handle, **kwargs):
+                temporary_paths.append(Path(handle.name))
+                if report == first:
+                    self.assertTrue(m.write_health_report(second))
+                dump(report, handle, **kwargs)
+
+            with patch.object(m, "STATE", directory), \
+                 patch.object(m.json, "dump", side_effect=overlapping_dump):
+                self.assertFalse(m.write_health_report(first))
+            self.assertEqual(len(set(temporary_paths)), 2)
+            self.assertEqual(json.loads((directory / "health.json").read_text()), second)
+            self.assertEqual(list(directory.glob(".health-*")), [])
+
+    def test_future_or_legacy_report_does_not_block_replacement(self):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            destination = directory / "health.json"
+            report = {"status": "OK", "observation_started_unix_ns": 10}
+            with patch.object(m, "STATE", directory), patch.object(m.time, "time_ns", return_value=100):
+                for previous in ({}, {"observation_started_unix_ns": 200}):
+                    destination.write_text(json.dumps(previous), encoding="utf-8")
+                    self.assertTrue(m.write_health_report(report))
+                    self.assertEqual(json.loads(destination.read_text()), report)
+
+    def test_failed_health_publication_keeps_previous_report(self):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            report = directory / "health.json"
+            with patch.object(m, "STATE", directory):
+                m.write_health_report({"status": "OK", "observation_started_unix_ns": 10})
+                before = report.read_bytes()
+                with patch.object(m.os, "replace", side_effect=OSError):
+                    with self.assertRaises(OSError):
+                        m.write_health_report({"status": "DEGRADED", "observation_started_unix_ns": 20})
+            self.assertEqual(report.read_bytes(), before)
+            self.assertEqual(list(directory.glob(".health-*")), [])
+
+    def test_recovery_serializes_concurrent_attempts_and_keeps_cooldown(self):
+        with tempfile.TemporaryDirectory() as work:
+            nested = []
+
+            def start(*args):
+                nested.append(m.recover_activation())
+                return (1, "")
+
+            with patch.object(m, "STATE", Path(work)), \
+                 patch.object(m, "service", return_value="failed"), \
+                 patch.object(m, "command", side_effect=start) as command:
+                self.assertEqual(m.recover_activation(), "start_failed")
+                self.assertEqual(nested, ["busy"])
+                self.assertEqual(m.recover_activation(), "cooldown")
+                command.assert_called_once_with("systemctl", "start", "joker-activation.service")
+
+    def test_recovery_rechecks_local_failure_before_start(self):
+        with tempfile.TemporaryDirectory() as work:
+            with patch.object(m, "STATE", Path(work)), \
+                 patch.object(m, "service", return_value="active"), \
+                 patch.object(m, "command") as command:
+                self.assertEqual(m.recover_activation(), "failure_no_longer_confirmed")
+                self.assertFalse((Path(work) / "last-recovery").exists())
+                command.assert_not_called()
+
+    def test_health_uses_one_completed_sync_status_snapshot(self):
+        cases = [
+            ("inactive", "success", "120000000", (True, True)),
+            ("inactive", "success", "119999999", (True, False)),
+            ("failed", "exit-code", "299000000", (False, True)),
+            ("activating", "success", "299000000", (False, False)),
+            ("inactive", "success", "300000001", (True, False)),
+            ("inactive", "success", "invalid", (False, False)),
+        ]
+        for state, result, stamp, expected in cases:
+            with self.subTest(state=state, result=result, stamp=stamp), tempfile.TemporaryDirectory() as work:
+                def query(*args):
+                    if args[:3] == ("systemctl", "show", "joker-vpn-sync.service"):
+                        if args[-1] == "--value":
+                            # Separate reads can pair an earlier success with a later failed exit.
+                            return (0, "success" if args[-2] == "Result" else "299000000")
+                        return (0, f"ActiveState={state}\nResult={result}\n"
+                                   f"ExecMainExitTimestampMonotonic={stamp}")
+                    return (1, "")
+                with (
+                    patch.object(m, "STATE", Path(work)),
+                    patch.object(m, "service", return_value="inactive"),
+                    patch.object(m, "command", side_effect=query) as command,
+                    patch.object(m.time, "monotonic_ns", return_value=300_000_000_000),
+                    patch.object(m.time, "clock_gettime", return_value=300),
+                    patch.object(m, "tcp", return_value=False),
+                    patch.object(m, "api", return_value=False),
+                    patch.object(m, "db_counts", return_value=0),
+                ):
+                    self.assertEqual(m.health(), 1)
+                    report = json.loads((Path(work) / "health.json").read_text())
+                self.assertEqual(
+                    (report["checks"]["sync_last_result"], report["checks"]["sync_recent"]), expected
+                )
+                queries = [call for call in command.call_args_list if call.args[:3] ==
+                           ("systemctl", "show", "joker-vpn-sync.service")]
+                self.assertEqual(len(queries), 1)
 
     def test_health_never_starts_docker_and_only_recovers_failed_activation(self):
         with tempfile.TemporaryDirectory() as work:
