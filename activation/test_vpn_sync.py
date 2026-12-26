@@ -95,6 +95,29 @@ class AccessTest(unittest.TestCase):
             self.assertNotIn(email, json.dumps(result))
             self.assertNotIn(identity, json.dumps(result))
 
+    def test_duplicate_managed_runtime_entry_blocks_apply_until_clean_read(self):
+        self.redeem()
+        self.redeem('b' * 64)
+        emails = sorted(desired_users(self.path, self.now))
+        response = [emails[0], emails[0]]
+        commands = []
+
+        def run(args, **kwargs):
+            commands.append(args[6])
+            body = json.dumps({'users': [{'email': email} for email in response]})
+            return subprocess.CompletedProcess(args, 0, body, '')
+
+        self.xray = Xray(run)
+        self.xray.flow = lambda: 'xtls-rprx-vision'
+        with self.assertRaisesRegex(SyncError, 'Duplicate managed user') as error:
+            self.sync()
+        self.assertNotIn(emails[0], str(error.exception))
+        self.assertEqual(commands, ['inbounduser'])
+
+        response[:] = emails
+        self.assertTrue(self.sync()['verified'])
+        self.assertEqual(set(commands), {'inbounduser'})
+
     def test_expiry_removes_only_managed_user(self):
         self.redeem()
         self.sync()

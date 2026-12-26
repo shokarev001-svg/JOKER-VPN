@@ -95,7 +95,13 @@ class Xray:
         users = body.get('users', [])
         if not isinstance(users, list) or any(not isinstance(u, dict) or not isinstance(u.get('email'), str) for u in users):
             raise SyncError('Invalid Xray user response')
-        return {u['email'] for u in users}
+        emails = set()
+        for user in users:
+            email = user['email']
+            if email in emails and MANAGED.fullmatch(email):
+                raise SyncError('Duplicate managed user in Xray response; reconciliation not confirmed')
+            emails.add(email)
+        return emails
 
     def add(self, email, identity, flow):
         user = {'id': identity, 'email': email, 'flow': flow}
