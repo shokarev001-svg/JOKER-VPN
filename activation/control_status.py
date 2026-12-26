@@ -97,8 +97,10 @@ def health_summary(path, now=None, max_age=240):
                     "primary_local_tcp", "primary_api_https"}
         if not required <= checks.keys():
             return None
-        state = "DEGRADED" if report["status"] == "DEGRADED" or not all(checks.values()) else "OK"
-        return {"state": state, "checks": checks, "age_seconds": int(age)}
+        degraded = report["status"] == "DEGRADED" or not all(checks.values())
+        if not degraded and checks.keys() != CHECKS.keys():
+            return None
+        return {"state": "DEGRADED" if degraded else "OK", "checks": checks, "age_seconds": int(age)}
     except (OSError, ValueError, TypeError):
         return None
 

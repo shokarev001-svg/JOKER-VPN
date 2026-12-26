@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from control_status import ledger_summary, health_summary, render_status
+from control_status import CHECKS, ledger_summary, health_summary, render_status
 from server import Ledger
 
 
@@ -60,9 +60,23 @@ class ControlStatusTests(unittest.TestCase):
             self.assertEqual(health_summary(self.health_file(age), self.now)["state"], "stale")
         self.assertIsNone(health_summary(self.health_file(checks={"activation_service": True}), self.now))
 
+    def test_green_status_requires_complete_boolean_checks(self):
+        healthy = dict.fromkeys(CHECKS, True)
+        path = self.health_file(checks=healthy)
+        self.assertEqual(health_summary(path, self.now)["state"], "OK")
+        for key in ("sync_last_result", "sync_timer", "backup_recent_protected"):
+            incomplete = {name: value for name, value in healthy.items() if name != key}
+            with self.subTest(key=key):
+                self.assertIsNone(health_summary(self.health_file(checks=incomplete), self.now))
+                incomplete[key] = "success"
+                self.assertIsNone(health_summary(self.health_file(checks=incomplete), self.now))
+                incomplete[key] = False
+                self.assertEqual(
+                    health_summary(self.health_file(checks=incomplete), self.now)["state"], "DEGRADED"
+                )
+
     def test_recent_copy_does_not_make_old_observations_fresh(self):
-        path = self.health_file(checks=dict(activation_service=True, xray_container=True,
-                               sync_recent=True, primary_local_tcp=True, primary_api_https=True))
+        path = self.health_file(checks=dict.fromkeys(CHECKS, True))
         report = json.loads(path.read_text())
         def store(endpoint_timestamp, started_timestamp):
             report["endpoint_reachability"] = {"checked_at_unix": endpoint_timestamp}
