@@ -10,20 +10,12 @@ import tempfile
 import time
 
 from server import validate_endpoint
-from vpn_sync import MANAGED, Xray, email_for, runtime_vless_account
+from vpn_sync import MANAGED, Xray, email_for, managed_inbound, runtime_vless_account
 
 
 def public_endpoint(config, host, derive_public_key):
-    inbounds = [item for item in config['inbounds'] if item.get('tag') == 'joker-vless']
-    if len(inbounds) != 1:
-        raise ValueError('Expected one subscription inbound')
-    inbound = inbounds[0]
-    stream = inbound['streamSettings']
-    if inbound['protocol'] != 'vless' or inbound['port'] != 443 or stream.get('network', 'tcp') not in ('tcp', 'raw'):
-        raise ValueError('Unexpected inbound')
-    if stream.get('security') != 'reality':
-        raise ValueError('Expected REALITY')
-    reality = stream['realitySettings']
+    inbound = managed_inbound(config)
+    reality = inbound['streamSettings']['realitySettings']
     flows = {item.get('flow', '') for item in inbound['settings']['clients']}
     if len(flows) != 1:
         raise ValueError('Ambiguous flow')

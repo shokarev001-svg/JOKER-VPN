@@ -51,6 +51,22 @@ def desired_users(database, now):
         db.close()
 
 
+def managed_inbound(config):
+    inbounds = config.get('inbounds') if isinstance(config, dict) else None
+    if not isinstance(inbounds, list) or any(not isinstance(item, dict) for item in inbounds):
+        raise ValueError('Invalid Xray inbounds')
+    managed = [item for item in inbounds if item.get('tag') == TAG]
+    if len(managed) != 1:
+        raise ValueError('Expected one managed inbound')
+    inbound = managed[0]
+    stream = inbound.get('streamSettings')
+    if (inbound.get('protocol') != 'vless' or inbound.get('port') != 443
+            or not isinstance(stream, dict) or stream.get('security') != 'reality'
+            or stream.get('network', 'tcp') not in ('tcp', 'raw')):
+        raise ValueError('Unexpected managed inbound configuration')
+    return inbound
+
+
 def runtime_vless_account(user):
     account = user.get('account')
     if (not isinstance(account, dict)
@@ -81,13 +97,10 @@ class Xray:
 
     def flow(self):
         config = json.loads(self.run(['cat', '/opt/amnezia/xray/server.json']))
-        inbounds = [i for i in config.get('inbounds', []) if i.get('tag') == TAG]
-        if len(inbounds) != 1:
-            raise SyncError('Expected one managed inbound')
-        inbound = inbounds[0]
-        stream = inbound.get('streamSettings', {})
-        if inbound.get('protocol') != 'vless' or inbound.get('port') != 443 or stream.get('security') != 'reality':
-            raise SyncError('Unexpected inbound configuration')
+        try:
+            inbound = managed_inbound(config)
+        except ValueError as error:
+            raise SyncError(str(error)) from None
         clients = inbound.get('settings', {}).get('clients', [])
         # Dynamic subscription accounts must never be baked into startup config:
         # doing so could resurrect an expired account on container restart.

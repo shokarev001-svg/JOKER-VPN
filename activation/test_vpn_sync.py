@@ -150,6 +150,36 @@ class AccessTest(unittest.TestCase):
         self.assertTrue(self.sync()['verified'])
         self.assertEqual(set(commands), {'inbounduser'})
 
+    def test_wrong_inbound_transport_blocks_reconciliation_until_config_is_restored(self):
+        self.redeem()
+        email, identity = next(iter(desired_users(self.path, self.now).items()))
+        stream = {'network': 'ws', 'security': 'reality'}
+        config = {'inbounds': [{'tag': 'joker-vless', 'protocol': 'vless', 'port': 443,
+                                'streamSettings': stream, 'settings': {'clients': [{'flow': ''}]}}]}
+        runtime = {'users': [{'email': email, 'account': {
+            '_TypedMessage_': 'xray.proxy.vless.Account', 'id': identity,
+        }}]}
+        commands = []
+
+        def run(args, **kwargs):
+            commands.append(args[4:7])
+            body = config if args[4] == 'cat' else runtime
+            return subprocess.CompletedProcess(args, 0, json.dumps(body), '')
+
+        self.xray = Xray(run)
+        with self.assertRaisesRegex(SyncError, 'Unexpected managed inbound configuration'):
+            self.sync()
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0][0], 'cat')
+        for network in ('tcp', 'raw', None):
+            with self.subTest(network=network):
+                if network is None:
+                    stream.pop('network')
+                else:
+                    stream['network'] = network
+                self.assertTrue(self.sync()['verified'])
+        self.assertEqual({cmd[-1] for cmd in commands if cmd[0] == 'xray'}, {'inbounduser'})
+
     def test_expiry_removes_only_managed_user(self):
         self.redeem()
         self.sync()
