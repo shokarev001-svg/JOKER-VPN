@@ -76,6 +76,23 @@ jobs:
           cp "$baseline" "$RUNNER_TEMP/routing-baseline.apk"
           sed -i 's/versionCode = 100026/versionCode = 100027/' app/build.gradle.kts
           ./gradlew :app:assemblePlaystoreDebug :app:assemblePlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 --no-daemon
+
+          # Keep the candidate artifacts before rebuilding with the preset disabled.
+          mapfile -t candidates < <(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk')
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/playstore/debug -name '*androidTest.apk')
+          test "${#candidates[@]}" -eq 1
+          test "${#tests[@]}" -eq 1
+          cp "${candidates[0]}" "$RUNNER_TEMP/routing-candidate.apk"
+          cp "${tests[0]}" "$RUNNER_TEMP/routing-tests.apk"
+
+          # Rehearse a forward recovery of the routing preset with a higher version code.
+          sed -i 's/versionCode = 100027/versionCode = 100028/' app/build.gradle.kts
+          ./gradlew :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64 -PjokerFiveUserRouting=false --no-daemon
+          find app/build/generated -name BuildConfig.java \
+            -exec grep -lF 'JOKER_FIVE_USER_ROUTING = false;' {} + | grep .
+          mapfile -t recovery < <(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk')
+          test "${#recovery[@]}" -eq 1
+          cp "${recovery[0]}" "$RUNNER_TEMP/routing-recovery.apk"
       - name: Verify clean install and in-place update offline
         run: |
           set -euo pipefail
@@ -110,10 +127,8 @@ jobs:
           test "$("$adb" shell settings get global airplane_mode_on | tr -d "\r")" = 1
 
           baseline="$RUNNER_TEMP/routing-baseline.apk"
-          mapfile -t candidates < <(find V2rayNG/app/build/outputs/apk/playstore/debug -name '*x86_64.apk')
-          mapfile -t tests < <(find V2rayNG/app/build/outputs/apk/androidTest/playstore/debug -name '*androidTest.apk')
-          test "${#candidates[@]}" -eq 1
-          test "${#tests[@]}" -eq 1
+          candidates=("$RUNNER_TEMP/routing-candidate.apk")
+          tests=("$RUNNER_TEMP/routing-tests.apk")
           aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
           old=$("$aapt" dump badging "$baseline" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
           new=$("$aapt" dump badging "${candidates[0]}" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
@@ -201,3 +216,20 @@ jobs:
             "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-rejected-downgrade.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-rejected-downgrade.txt"
           echo "Offline emulator verified com.joker.vpn.app 4100026 -> 4100027, persistence across reboot, and fail-closed downgrade rejection without data loss."
+
+          recovery="$RUNNER_TEMP/routing-recovery.apk"
+          recovery_identity=$("$aapt" dump badging "$recovery" | sed -n '/^package: /p')
+          printf '%s\n' "$recovery_identity" | grep -F "package: name='$pkg' versionCode='4100028'"
+          "$adb" install -r "$recovery" | grep -Fx 'Success'
+          installed_version=$(
+            "$adb" shell dumpsys package "$pkg" |
+              sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' |
+              head -1 |
+              tr -d "\r"
+          )
+          test "$installed_version" = 4100028
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-forward-recovery.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-forward-recovery.txt"
+          echo "Forward recovery 4100028 installed over 4100027 with the preset disabled and test data preserved."
