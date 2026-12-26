@@ -57,7 +57,7 @@ def runtime_vless_account(user):
             or account.get('_TypedMessage_') != 'xray.proxy.vless.Account'
             or not isinstance(account.get('id'), str)
             or not isinstance(account.get('flow', ''), str)):
-        raise SyncError('Unsupported runtime account representation')
+        raise ValueError('Unsupported runtime account representation')
     return account
 
 
