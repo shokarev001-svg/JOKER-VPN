@@ -51,6 +51,16 @@ def desired_users(database, now):
         db.close()
 
 
+def runtime_vless_account(user):
+    account = user.get('account')
+    if (not isinstance(account, dict)
+            or account.get('_TypedMessage_') != 'xray.proxy.vless.Account'
+            or not isinstance(account.get('id'), str)
+            or not isinstance(account.get('flow', ''), str)):
+        raise SyncError('Unsupported runtime account representation')
+    return account
+
+
 class Xray:
     def __init__(self, runner=subprocess.run):
         self.runner = runner
@@ -88,7 +98,7 @@ class Xray:
             raise SyncError('Ambiguous VLESS flow; review required')
         return flows.pop()
 
-    def users(self):
+    def users(self, flow=None):
         body = json.loads(self.api('inbounduser', ['-tag=' + TAG]))
         if not isinstance(body, dict) or set(body) - {'users'}:
             raise SyncError('Unexpected Xray user response')
@@ -98,8 +108,18 @@ class Xray:
         emails = set()
         for user in users:
             email = user['email']
-            if email in emails and MANAGED.fullmatch(email):
-                raise SyncError('Duplicate managed user in Xray response; reconciliation not confirmed')
+            if MANAGED.fullmatch(email):
+                if email in emails:
+                    raise SyncError('Duplicate managed user in Xray response; reconciliation not confirmed')
+                account = runtime_vless_account(user)
+                try:
+                    account_email = email_for(account['id'])
+                except ValueError:
+                    raise SyncError('Invalid managed identity in Xray response') from None
+                if account_email != email:
+                    raise SyncError('Managed identity in Xray response does not match')
+                if flow is not None and account.get('flow', '') != flow:
+                    raise SyncError('Managed flow in Xray response does not match')
             emails.add(email)
         return emails
 
@@ -118,7 +138,7 @@ class Xray:
 def reconcile(database, xray, apply=False, clock=time.time):
     desired = desired_users(database, int(clock()))
     flow = xray.flow()
-    actual = {e for e in xray.users() if MANAGED.fullmatch(e)}
+    actual = {e for e in xray.users(flow) if MANAGED.fullmatch(e)}
     remove = actual - desired.keys()
     add = desired.keys() - actual
     summary = {'mode': 'apply' if apply else 'preview', 'active_subscriptions': len(desired),
@@ -136,23 +156,23 @@ def reconcile(database, xray, apply=False, clock=time.time):
         return attempted
 
     attempted = remove_if_inactive(remove)
-    if attempted & xray.users():
+    if attempted & xray.users(flow):
         raise SyncError('Removal not confirmed; additions skipped')
     # Re-read after revocations; subscriptions can expire while API calls run.
     desired = desired_users(database, int(clock()))
-    actual = {e for e in xray.users() if MANAGED.fullmatch(e)}
+    actual = {e for e in xray.users(flow) if MANAGED.fullmatch(e)}
     for email in sorted(desired.keys() - actual):
         fresh = desired_users(database, int(clock()))
         if email in fresh:
             xray.add(email, fresh[email], flow)
     final_desired = desired_users(database, int(clock()))
-    final_actual = {e for e in xray.users() if MANAGED.fullmatch(e)}
+    final_actual = {e for e in xray.users(flow) if MANAGED.fullmatch(e)}
     # Catch expiry during addition, and refuse a false successful result from CLI
     # commands that can return exit code zero after an individual API failure.
     remove_if_inactive(final_actual - final_desired.keys())
     # Take the last ledger snapshot after the potentially slow Xray read.
     # An expiry or renewal during that read must not produce verified=True.
-    verified_actual = {e for e in xray.users() if MANAGED.fullmatch(e)}
+    verified_actual = {e for e in xray.users(flow) if MANAGED.fullmatch(e)}
     verified_desired = desired_users(database, int(clock()))
     if verified_actual != set(verified_desired):
         raise SyncError('Reconciliation not confirmed; retry required')

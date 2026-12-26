@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from server import validate_endpoint
-from vpn_sync import MANAGED, Xray, email_for
+from vpn_sync import MANAGED, Xray, email_for, runtime_vless_account
 
 
 def public_endpoint(config, host, derive_public_key):
@@ -77,13 +77,7 @@ def profile_report(expected, saved, rows, runtime, now):
             continue
         if email in managed:
             raise ValueError('Duplicate runtime user')
-        account = user.get('account')
-        if (not isinstance(account, dict)
-                or account.get('_TypedMessage_') != 'xray.proxy.vless.Account'
-                or not isinstance(account.get('id'), str)
-                or not isinstance(account.get('flow', ''), str)):
-            raise ValueError('Unsupported runtime account representation')
-        managed[email] = account
+        managed[email] = runtime_vless_account(user)
     compared = desired.keys() & managed.keys()
     result = {
         'active': len(desired), 'expired': expired, 'xray_managed': len(managed),

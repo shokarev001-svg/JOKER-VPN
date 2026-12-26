@@ -21,7 +21,7 @@ class FakeXray:
     def flow(self):
         return 'xtls-rprx-vision'
 
-    def users(self):
+    def users(self, flow=None):
         return set(self.current)
 
     def add(self, email, identity, flow):
@@ -99,12 +99,17 @@ class AccessTest(unittest.TestCase):
         self.redeem()
         self.redeem('b' * 64)
         emails = sorted(desired_users(self.path, self.now))
+        identities = desired_users(self.path, self.now)
         response = [emails[0], emails[0]]
         commands = []
 
         def run(args, **kwargs):
             commands.append(args[6])
-            body = json.dumps({'users': [{'email': email} for email in response]})
+            body = json.dumps({'users': [
+                {'email': email, 'account': {'_TypedMessage_': 'xray.proxy.vless.Account',
+                                             'id': identities[email], 'flow': 'xtls-rprx-vision'}}
+                for email in response
+            ]})
             return subprocess.CompletedProcess(args, 0, body, '')
 
         self.xray = Xray(run)
@@ -115,6 +120,33 @@ class AccessTest(unittest.TestCase):
         self.assertEqual(commands, ['inbounduser'])
 
         response[:] = emails
+        self.assertTrue(self.sync()['verified'])
+        self.assertEqual(set(commands), {'inbounduser'})
+
+    def test_mismatched_runtime_account_blocks_apply_until_clean_read(self):
+        self.redeem()
+        email, identity = next(iter(desired_users(self.path, self.now).items()))
+        account = {'_TypedMessage_': 'xray.proxy.vless.Account', 'id': identity,
+                   'flow': 'xtls-rprx-vision'}
+        commands = []
+
+        def run(args, **kwargs):
+            commands.append(args[6])
+            body = json.dumps({'users': [{'email': email, 'account': account}]})
+            return subprocess.CompletedProcess(args, 0, body, '')
+
+        self.xray = Xray(run)
+        self.xray.flow = lambda: 'xtls-rprx-vision'
+        wrong_id = 'fd78901e-fc9c-4c9d-a6f4-2a83a434590b'
+        account['id'] = wrong_id
+        with self.assertRaisesRegex(SyncError, 'Managed identity') as error:
+            self.sync()
+        self.assertNotIn(wrong_id, str(error.exception))
+        account['id'] = identity
+        account['flow'] = ''
+        with self.assertRaisesRegex(SyncError, 'Managed flow'):
+            self.sync()
+        account['flow'] = 'xtls-rprx-vision'
         self.assertTrue(self.sync()['verified'])
         self.assertEqual(set(commands), {'inbounduser'})
 
@@ -162,7 +194,7 @@ class AccessTest(unittest.TestCase):
         self.now += DAY
         original_users = self.xray.users
 
-        def users():
+        def users(flow=None):
             self.xray.users = original_users
             self.redeem()
             return original_users()
@@ -180,7 +212,7 @@ class AccessTest(unittest.TestCase):
         original_users = self.xray.users
         reads = 0
 
-        def users():
+        def users(flow=None):
             nonlocal reads
             reads += 1
             if reads == 3:
@@ -202,7 +234,7 @@ class AccessTest(unittest.TestCase):
         original_users = self.xray.users
         reads = 0
 
-        def users():
+        def users(flow=None):
             nonlocal reads
             reads += 1
             if reads == 5:  # Final verification after the add and expiry cleanup.
