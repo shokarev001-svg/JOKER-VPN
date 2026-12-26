@@ -190,6 +190,25 @@ def write_health_report(report):
             temporary.unlink(missing_ok=True)
 
 
+def sync_service_checks():
+    # Keep Result and the exit timestamp from the same systemd status reply.
+    rc, output = command("systemctl", "show", "joker-vpn-sync.service",
+                         "-p", "ActiveState", "-p", "Result",
+                         "-p", "ExecMainExitTimestampMonotonic")
+    if rc != 0:
+        return False, False
+    properties = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+    if properties.get("ActiveState") not in {"inactive", "failed"}:
+        return False, False
+    try:
+        stamp = int(properties.get("ExecMainExitTimestampMonotonic", ""))
+    except ValueError:
+        return False, False
+    age = time.monotonic_ns() // 1000 - stamp
+    success = properties["ActiveState"] == "inactive" and properties.get("Result") == "success"
+    return success, stamp > 0 and 0 <= age <= 180_000_000
+
+
 def health(recover=False):
     observation_started = time.time_ns()
     checks = {}
@@ -202,14 +221,7 @@ def health(recover=False):
     checks["sync_timer"] = service("joker-vpn-sync.timer") == "active"
     checks["backup_timer"] = service("joker-shield-backup.timer") == "active"
     checks["backup_recent_protected"] = backup_fresh(STATE / "backups")
-    rc, result = command("systemctl", "show", "joker-vpn-sync.service", "-p", "Result", "--value")
-    checks["sync_last_result"] = rc == 0 and result == "success"
-    rc, stamp = command("systemctl", "show", "joker-vpn-sync.service", "-p", "ExecMainExitTimestampMonotonic", "--value")
-    try:
-        age = time.clock_gettime(time.CLOCK_MONOTONIC) - int(stamp) / 1000000
-        checks["sync_recent"] = rc == 0 and int(stamp) > 0 and 0 <= age <= 180
-    except ValueError:
-        checks["sync_recent"] = False
+    checks["sync_last_result"], checks["sync_recent"] = sync_service_checks()
     reachability = endpoint_report()
     for label, endpoint in reachability["endpoints"].items():
         checks[label + "_local_tcp"] = endpoint["tcp_443"]

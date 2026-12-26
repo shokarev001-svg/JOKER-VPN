@@ -279,6 +279,44 @@ class ShieldTests(unittest.TestCase):
                 self.assertFalse((Path(work) / "last-recovery").exists())
                 command.assert_not_called()
 
+    def test_health_uses_one_completed_sync_status_snapshot(self):
+        cases = [
+            ("inactive", "success", "120000000", (True, True)),
+            ("inactive", "success", "119999999", (True, False)),
+            ("failed", "exit-code", "299000000", (False, True)),
+            ("activating", "success", "299000000", (False, False)),
+            ("inactive", "success", "300000001", (True, False)),
+            ("inactive", "success", "invalid", (False, False)),
+        ]
+        for state, result, stamp, expected in cases:
+            with self.subTest(state=state, result=result, stamp=stamp), tempfile.TemporaryDirectory() as work:
+                def query(*args):
+                    if args[:3] == ("systemctl", "show", "joker-vpn-sync.service"):
+                        if args[-1] == "--value":
+                            # Separate reads can pair an earlier success with a later failed exit.
+                            return (0, "success" if args[-2] == "Result" else "299000000")
+                        return (0, f"ActiveState={state}\nResult={result}\n"
+                                   f"ExecMainExitTimestampMonotonic={stamp}")
+                    return (1, "")
+                with (
+                    patch.object(m, "STATE", Path(work)),
+                    patch.object(m, "service", return_value="inactive"),
+                    patch.object(m, "command", side_effect=query) as command,
+                    patch.object(m.time, "monotonic_ns", return_value=300_000_000_000),
+                    patch.object(m.time, "clock_gettime", return_value=300),
+                    patch.object(m, "tcp", return_value=False),
+                    patch.object(m, "api", return_value=False),
+                    patch.object(m, "db_counts", return_value=0),
+                ):
+                    self.assertEqual(m.health(), 1)
+                    report = json.loads((Path(work) / "health.json").read_text())
+                self.assertEqual(
+                    (report["checks"]["sync_last_result"], report["checks"]["sync_recent"]), expected
+                )
+                queries = [call for call in command.call_args_list if call.args[:3] ==
+                           ("systemctl", "show", "joker-vpn-sync.service")]
+                self.assertEqual(len(queries), 1)
+
     def test_health_never_starts_docker_and_only_recovers_failed_activation(self):
         with tempfile.TemporaryDirectory() as work:
             with patch.object(m, "STATE", Path(work)), patch.object(m, "service", return_value="inactive"), patch.object(m, "command", return_value=(1, "")) as cmd, patch.object(m, "tcp", return_value=False), patch.object(m, "api", return_value=False), patch.object(m, "db_counts", return_value=0):
