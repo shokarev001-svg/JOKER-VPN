@@ -142,7 +142,11 @@ def reconcile(database, xray, apply=False, clock=time.time):
     # commands that can return exit code zero after an individual API failure.
     for email in sorted(final_actual - final_desired.keys()):
         xray.remove(email)
-    if {e for e in xray.users() if MANAGED.fullmatch(e)} != set(final_desired):
+    # Take the last ledger snapshot after the potentially slow Xray read.
+    # An expiry or renewal during that read must not produce verified=True.
+    verified_actual = {e for e in xray.users() if MANAGED.fullmatch(e)}
+    verified_desired = desired_users(database, int(clock()))
+    if verified_actual != set(verified_desired):
         raise SyncError('Reconciliation not confirmed; retry required')
     summary['verified'] = True
     return summary

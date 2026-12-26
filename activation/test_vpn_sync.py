@@ -155,6 +155,28 @@ class AccessTest(unittest.TestCase):
             self.sync()
         self.assertTrue(all(event[0] == 'remove' for event in self.xray.events[before:]))
 
+    def test_expiry_during_final_xray_read_requires_retry(self):
+        self.redeem()
+        identity = next(iter(desired_users(self.path, self.now).values()))
+        email = email_for(identity)
+        original_users = self.xray.users
+        reads = 0
+
+        def users():
+            nonlocal reads
+            reads += 1
+            if reads == 5:  # Final verification after the add and expiry cleanup.
+                self.now += DAY
+            return original_users()
+
+        self.xray.users = users
+        with self.assertRaisesRegex(SyncError, 'Reconciliation not confirmed'):
+            self.sync()
+        self.assertIn(email, self.xray.current)
+        self.assertTrue(self.sync()['verified'])
+        self.assertNotIn(email, self.xray.current)
+        self.assertIn('legacy@example.invalid', self.xray.current)
+
     def test_expiry_during_add_is_cleaned_up(self):
         self.redeem()
         self.xray.on_add = lambda: setattr(self, 'now', self.now + DAY)
