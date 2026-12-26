@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from server import validate_endpoint
-from vpn_sync import MANAGED, Xray, email_for
+from vpn_sync import MANAGED, Xray, email_for, runtime_vless_account
 
 
 def public_endpoint(config, host, derive_public_key):
@@ -77,13 +77,7 @@ def profile_report(expected, saved, rows, runtime, now):
             continue
         if email in managed:
             raise ValueError('Duplicate runtime user')
-        account = user.get('account')
-        if (not isinstance(account, dict)
-                or account.get('_TypedMessage_') != 'xray.proxy.vless.Account'
-                or not isinstance(account.get('id'), str)
-                or not isinstance(account.get('flow', ''), str)):
-            raise ValueError('Unsupported runtime account representation')
-        managed[email] = account
+        managed[email] = runtime_vless_account(user)
     compared = desired.keys() & managed.keys()
     result = {
         'active': len(desired), 'expired': expired, 'xray_managed': len(managed),
@@ -131,9 +125,12 @@ def main(argv=None):
                                 check=True, text=True, capture_output=True, timeout=15)
         endpoint = public_endpoint(json.loads(result.stdout), args.host, derive_public_key)
         if read_only:
-            report = profile_report(endpoint, json.loads(path.read_text()),
-                read_member_rows(args.database),
-                json.loads(Xray().api('inbounduser', ['-tag=joker-vless'])), int(time.time()))
+            saved = json.loads(path.read_text())
+            runtime = json.loads(Xray().api('inbounduser', ['-tag=joker-vless']))
+            # Read the ledger after the slow runtime request so a concurrent
+            # activation or renewal does not get compared against old ledger rows.
+            rows = read_member_rows(args.database)
+            report = profile_report(endpoint, saved, rows, runtime, int(time.time()))
             print('MODE=READ_ONLY')
             for key, value in report.items():
                 display = str(value).lower() if isinstance(value, bool) else str(value)

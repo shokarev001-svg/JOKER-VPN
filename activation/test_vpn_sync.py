@@ -21,7 +21,7 @@ class FakeXray:
     def flow(self):
         return 'xtls-rprx-vision'
 
-    def users(self):
+    def users(self, flow=None):
         return set(self.current)
 
     def add(self, email, identity, flow):
@@ -95,6 +95,61 @@ class AccessTest(unittest.TestCase):
             self.assertNotIn(email, json.dumps(result))
             self.assertNotIn(identity, json.dumps(result))
 
+    def test_duplicate_managed_runtime_entry_blocks_apply_until_clean_read(self):
+        self.redeem()
+        self.redeem('b' * 64)
+        emails = sorted(desired_users(self.path, self.now))
+        identities = desired_users(self.path, self.now)
+        response = [emails[0], emails[0]]
+        commands = []
+
+        def run(args, **kwargs):
+            commands.append(args[6])
+            body = json.dumps({'users': [
+                {'email': email, 'account': {'_TypedMessage_': 'xray.proxy.vless.Account',
+                                             'id': identities[email], 'flow': 'xtls-rprx-vision'}}
+                for email in response
+            ]})
+            return subprocess.CompletedProcess(args, 0, body, '')
+
+        self.xray = Xray(run)
+        self.xray.flow = lambda: 'xtls-rprx-vision'
+        with self.assertRaisesRegex(SyncError, 'Duplicate managed user') as error:
+            self.sync()
+        self.assertNotIn(emails[0], str(error.exception))
+        self.assertEqual(commands, ['inbounduser'])
+
+        response[:] = emails
+        self.assertTrue(self.sync()['verified'])
+        self.assertEqual(set(commands), {'inbounduser'})
+
+    def test_mismatched_runtime_account_blocks_apply_until_clean_read(self):
+        self.redeem()
+        email, identity = next(iter(desired_users(self.path, self.now).items()))
+        account = {'_TypedMessage_': 'xray.proxy.vless.Account', 'id': identity,
+                   'flow': 'xtls-rprx-vision'}
+        commands = []
+
+        def run(args, **kwargs):
+            commands.append(args[6])
+            body = json.dumps({'users': [{'email': email, 'account': account}]})
+            return subprocess.CompletedProcess(args, 0, body, '')
+
+        self.xray = Xray(run)
+        self.xray.flow = lambda: 'xtls-rprx-vision'
+        wrong_id = 'fd78901e-fc9c-4c9d-a6f4-2a83a434590b'
+        account['id'] = wrong_id
+        with self.assertRaisesRegex(SyncError, 'Managed identity') as error:
+            self.sync()
+        self.assertNotIn(wrong_id, str(error.exception))
+        account['id'] = identity
+        account['flow'] = ''
+        with self.assertRaisesRegex(SyncError, 'Managed flow'):
+            self.sync()
+        account['flow'] = 'xtls-rprx-vision'
+        self.assertTrue(self.sync()['verified'])
+        self.assertEqual(set(commands), {'inbounduser'})
+
     def test_expiry_removes_only_managed_user(self):
         self.redeem()
         self.sync()
@@ -131,6 +186,68 @@ class AccessTest(unittest.TestCase):
         with self.assertRaises(SyncError):
             self.sync()
         self.assertTrue(all(event[0] == 'remove' for event in self.xray.events[before:]))
+
+    def test_renewal_during_initial_xray_read_preserves_account(self):
+        self.redeem()
+        self.assertTrue(self.sync()['verified'])
+        email = email_for(next(iter(desired_users(self.path, self.now).values())))
+        self.now += DAY
+        original_users = self.xray.users
+
+        def users(flow=None):
+            self.xray.users = original_users
+            self.redeem()
+            return original_users()
+
+        self.xray.users = users
+        self.xray.events.clear()
+        self.assertTrue(self.sync()['verified'])
+        self.assertIn(email, self.xray.current)
+        self.assertEqual(self.xray.events, [])
+
+    def test_renewal_during_expiry_cleanup_preserves_account(self):
+        self.redeem()
+        self.assertTrue(self.sync()['verified'])
+        email = email_for(next(iter(desired_users(self.path, self.now).values())))
+        original_users = self.xray.users
+        reads = 0
+
+        def users(flow=None):
+            nonlocal reads
+            reads += 1
+            if reads == 3:
+                self.now += DAY
+            elif reads == 4:
+                self.redeem()
+            return original_users()
+
+        self.xray.users = users
+        self.xray.events.clear()
+        self.assertTrue(self.sync()['verified'])
+        self.assertIn(email, self.xray.current)
+        self.assertEqual(self.xray.events, [])
+
+    def test_expiry_during_final_xray_read_requires_retry(self):
+        self.redeem()
+        identity = next(iter(desired_users(self.path, self.now).values()))
+        email = email_for(identity)
+        original_users = self.xray.users
+        reads = 0
+
+        def users(flow=None):
+            nonlocal reads
+            reads += 1
+            if reads == 5:  # Final verification after the add and expiry cleanup.
+                self.now += DAY
+            return original_users()
+
+        self.xray.users = users
+        with self.assertRaisesRegex(SyncError, 'Reconciliation not confirmed'):
+            self.sync()
+        self.assertIn(email, self.xray.current)
+        self.assertTrue(self.sync()['verified'])
+        self.assertNotIn(email, self.xray.current)
+        self.assertIn('legacy@example.invalid', self.xray.current)
 
     def test_expiry_during_add_is_cleaned_up(self):
         self.redeem()
