@@ -93,6 +93,15 @@ jobs:
           mapfile -t recovery < <(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk')
           test "${#recovery[@]}" -eq 1
           cp "${recovery[0]}" "$RUNNER_TEMP/routing-recovery.apk"
+
+          # Rebuild the legacy Preview package identity for an x86_64 emulator.
+          sed -i 's/applicationId = "com.joker.vpn.app"/applicationId = "com.joker.vpn.preview"/' app/build.gradle.kts
+          sed -i 's/android:targetPackage="com.joker.vpn.app"/android:targetPackage="com.joker.vpn.preview"/' \
+            app/src/main/res/xml/shortcuts.xml
+          ./gradlew :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64 --no-daemon
+          mapfile -t previews < <(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk')
+          test "${#previews[@]}" -eq 1
+          cp "${previews[0]}" "$RUNNER_TEMP/routing-preview.apk"
       - name: Verify clean install and in-place update offline
         run: |
           set -euo pipefail
@@ -138,7 +147,29 @@ jobs:
           test "$old" -lt "$new"
           test "$("$aapt" dump badging "$baseline" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)" = com.joker.vpn.app
           test "$("$aapt" dump badging "${candidates[0]}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)" = com.joker.vpn.app
+          preview=com.joker.vpn.preview
+          preview_apk="$RUNNER_TEMP/routing-preview.apk"
+          preview_identity=$("$aapt" dump badging "$preview_apk" | sed -n '/^package: /p')
+          printf '%s\n' "$preview_identity" | grep -F "package: name='$preview' "
+
+          # Use a certificate unrelated to the permanent-package test certificate.
+          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          mismatch_dir=$(mktemp -d "$RUNNER_TEMP/routing-signature-mismatch.XXXXXX")
+          keytool -genkeypair -keystore "$mismatch_dir/test.p12" \
+            -storetype PKCS12 -storepass ci-test-only -alias mismatch \
+            -dname 'CN=JOKER Emulator Mismatch Fixture' -keyalg RSA -keysize 2048 -validity 1
+          "$apksigner" sign --ks "$mismatch_dir/test.p12" --ks-pass pass:ci-test-only \
+            --out "$mismatch_dir/preview.apk" "$preview_apk"
+          "$apksigner" verify "$mismatch_dir/preview.apk"
+          "$adb" install "$mismatch_dir/preview.apk" | grep -Fx 'Success'
+          "$adb" shell "run-as $preview sh -c 'mkdir -p files && printf %s preview-state > files/ci-coexistence'"
+          assert_preview_preserved() {
+            local state
+            state=$("$adb" shell run-as "$preview" cat files/ci-coexistence | tr -d '\r')
+            test "$state" = preview-state
+          }
           "$adb" install "$baseline"
+          assert_preview_preserved
           "$adb" install "${tests[0]}"
           pkg=com.joker.vpn.app
 
@@ -153,11 +184,6 @@ jobs:
             "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/prepare.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/prepare.txt"
           # Isolate a signing conflict from version and manifest differences.
-          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          mismatch_dir=$(mktemp -d "$RUNNER_TEMP/routing-signature-mismatch.XXXXXX")
-          keytool -genkeypair -keystore "$mismatch_dir/test.p12" \
-            -storetype PKCS12 -storepass ci-test-only -alias mismatch \
-            -dname 'CN=JOKER Emulator Mismatch Fixture' -keyalg RSA -keysize 2048 -validity 1
           "$apksigner" sign --ks "$mismatch_dir/test.p12" --ks-pass pass:ci-test-only \
             --out "$mismatch_dir/candidate.apk" "${candidates[0]}"
           "$apksigner" verify "$mismatch_dir/candidate.apk"
@@ -232,4 +258,6 @@ jobs:
             -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
             "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-forward-recovery.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-forward-recovery.txt"
+          assert_preview_preserved
+          echo "Preview and permanent packages coexist with different certificates; the Preview data marker survived install, update, and recovery."
           echo "Forward recovery 4100028 installed over 4100027 with the preset disabled and test data preserved."
