@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import sqlite3
@@ -75,6 +76,24 @@ def metrics():
             "disk_free_pct": round(100 * disk.free / disk.total, 1)}
 
 
+BACKUP_NAME = re.compile(r"ledger-[0-9]{8}T[0-9]{12}Z\.sqlite3")
+BACKUP_STAMP_FORMAT = "ledger-%Y%m%dT%H%M%S%fZ.sqlite3"
+
+
+def scheduled_backups(directory):
+    """List only filenames that this scheduled backup writer can produce."""
+    candidates = []
+    for path in directory.glob("ledger-*.sqlite3"):
+        if not BACKUP_NAME.fullmatch(path.name):
+            continue
+        try:
+            datetime.datetime.strptime(path.name, BACKUP_STAMP_FORMAT)
+        except ValueError:
+            continue
+        candidates.append(path)
+    return sorted(candidates, reverse=True)
+
+
 def backup_fresh(directory, now=None, max_age=36 * 3600):
     """Check that the latest scheduled backup is recent and protected, not its contents."""
     now = time.time() if now is None else now
@@ -82,14 +101,14 @@ def backup_fresh(directory, now=None, max_age=36 * 3600):
         mode = directory.lstat().st_mode
         if not stat.S_ISDIR(mode) or mode & 0o077:
             return False
-        candidates = sorted(directory.glob("ledger-*.sqlite3"), reverse=True)
+        candidates = scheduled_backups(directory)
         if not candidates:
             return False
         latest = candidates[0]
         meta = latest.lstat()
         if not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o077 or meta.st_size <= 0:
             return False
-        stamp = datetime.datetime.strptime(latest.name, "ledger-%Y%m%dT%H%M%S%fZ.sqlite3")
+        stamp = datetime.datetime.strptime(latest.name, BACKUP_STAMP_FORMAT)
         age = now - stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
         return 0 <= age <= max_age
     except (OSError, ValueError):
@@ -246,8 +265,11 @@ def backup(source=DB, directory=STATE / "backups", keep=7):
             src.close()
         target = directory / ("ledger-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ".sqlite3")
         os.replace(tmp, target)
-        for old in sorted(directory.glob("ledger-*.sqlite3"), reverse=True)[keep:]:
-            old.unlink()
+        # A future-dated file after a clock correction must not displace
+        # the backup just validated and published by this run.
+        retained = [path for path in scheduled_backups(directory) if path.name <= target.name]
+        for old in retained[keep:]:
+            old.unlink(missing_ok=True)
         return target
     finally:
         tmp.unlink(missing_ok=True)

@@ -31,6 +31,36 @@ class ShieldTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), original)
             self.assertEqual(m.db_counts(source), 1)
 
+    def test_backup_retention_ignores_unrecognized_and_future_files(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / "source.sqlite3"
+            with contextlib.closing(sqlite3.connect(source)) as db:
+                db.execute("CREATE TABLE members (expires INTEGER)")
+                db.commit()
+            folder = root / "backups"
+            folder.mkdir(mode=0o700)
+            unrelated = [folder / "ledger-manual.sqlite3",
+                         folder / "ledger-99990101T000000000000Z.sqlite3",
+                         folder / "ledger-99999999T000000000000Z.sqlite3"]
+            for path in unrelated:
+                path.write_bytes(b"fixture")
+                path.chmod(0o600)
+            result = m.backup(source, folder, keep=1)
+            self.assertTrue(result.is_file())
+            self.assertTrue(all(path.read_bytes() == b"fixture" for path in unrelated))
+
+    def test_backup_freshness_ignores_unrecognized_names(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            now = 1767225600
+            stamp = m.datetime.datetime.fromtimestamp(now - 3600, m.datetime.timezone.utc)
+            fresh = folder / ("ledger-" + stamp.strftime("%Y%m%dT%H%M%S%fZ") + ".sqlite3")
+            fresh.write_bytes(b"fixture")
+            fresh.chmod(0o600)
+            (folder / "ledger-manual.sqlite3").write_bytes(b"fixture")
+            self.assertTrue(m.backup_fresh(folder, now))
+
     def test_backup_freshness_permissions_and_future_dates(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work) / "backups"
