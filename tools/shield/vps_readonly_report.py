@@ -17,6 +17,7 @@ MAX_HEALTH_AGE_SECONDS = 240  # Same freshness window as activation/control_stat
 MAX_HEALTH_BYTES = 32768
 STATES = {"active", "inactive", "failed", "activating", "deactivating", "reloading"}
 SHIELD_REQUIRED_CHECKS = (
+    "activation_service",
     "primary_api_https", "primary_local_tcp", "reserve_local_tcp",
     "sync_last_result", "sync_recent", "sync_timer", "xray_container",
 )
@@ -66,7 +67,7 @@ def classify(units, listeners):
         return "xray_active_listener_present" if listener else "xray_active_listener_missing"
     return "listener_present_xray_not_active" if listener else "xray_not_active_no_listener"
 
-def classify_shield_health(unit_state, health, now=None):
+def classify_shield_health(unit_state, health, now=None, *, activation_state="unknown"):
     """Classify a sanitized monitor result without copying raw evidence."""
     if health is None:
         return "not_checked"
@@ -86,16 +87,24 @@ def classify_shield_health(unit_state, health, now=None):
     checks = health["checks"]
     if any(type(checks.get(name)) is not bool for name in SHIELD_REQUIRED_CHECKS):
         return "insufficient_evidence"
+    monitored_activation = checks["activation_service"]
+    if activation_state in {"activating", "deactivating", "reloading"}:
+        return "activation_transitional"
+    if activation_state in {"active", "inactive", "failed", "not_found"}:
+        if monitored_activation != (activation_state == "active"):
+            return "activation_state_disagrees_with_monitor"
     primary_https = checks["primary_api_https"]
     primary_tcp = checks["primary_local_tcp"]
     reserve_tcp = checks["reserve_local_tcp"]
     sync_ok = checks["sync_last_result"] and checks["sync_recent"] and checks["sync_timer"]
     xray_ok = checks["xray_container"]
-    if primary_https and primary_tcp and sync_ok and xray_ok:
+    if monitored_activation and primary_https and primary_tcp and sync_ok and xray_ok:
         if status in ("DEGRADED", "FAILED"):
             return "degraded_unclassified"
-        return ("healthy_result_but_systemd_failed" if unit_state == "failed"
-                else "local_monitor_healthy")
+        if unit_state == "failed":
+            return "healthy_result_but_systemd_failed"
+        return ("local_monitor_healthy" if activation_state == "active"
+                else "monitor_healthy_activation_unconfirmed")
     if not primary_https and not primary_tcp and reserve_tcp and sync_ok and xray_ok:
         return ("primary_path_degraded_reserve_available_systemd_failed"
                 if unit_state == "failed"
@@ -132,7 +141,8 @@ def collect(node, health=None):
         "local_tcp_listeners": listeners,
         "local_finding": classify(units, listeners),
         "shield_finding": classify_shield_health(
-            units.get("joker-shield.service"), health),
+            units.get("joker-shield.service"), health,
+            activation_state=units.get("joker-activation.service", "unknown")),
         "recovery_action": "none",
         "external_reachability": "not_checked",
         "tunnel": "not_checked"
@@ -174,7 +184,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(classify(units, {"443": listener}), expected)
     def test_shield_degraded_primary_with_reserve_is_not_server_outage(self):
         health = {"status": "DEGRADED", "endpoint_reachability": {"checked_at_unix": 1000}, "checks": {
-            "primary_api_https": False, "primary_local_tcp": False,
+            "activation_service": True, "primary_api_https": False, "primary_local_tcp": False,
             "reserve_local_tcp": True, "sync_last_result": True,
             "sync_recent": True, "sync_timer": True, "xray_container": True,
         }}
@@ -186,7 +196,7 @@ class Tests(unittest.TestCase):
             "primary_path_degraded_reserve_available")
     def test_shield_health_failure_matrix(self):
         base = {
-            "primary_api_https": True, "primary_local_tcp": True,
+            "activation_service": True, "primary_api_https": True, "primary_local_tcp": True,
             "reserve_local_tcp": True, "sync_last_result": True,
             "sync_recent": True, "sync_timer": True, "xray_container": True,
         }
@@ -205,7 +215,7 @@ class Tests(unittest.TestCase):
                     classify_shield_health("active", {
                         "status": status, "checks": checks,
                         "endpoint_reachability": {"checked_at_unix": 1000},
-                    }, now=1000),
+                    }, now=1000, activation_state="active"),
                     expected)
     def test_shield_health_rejects_missing_or_non_boolean_checks(self):
         self.assertEqual(classify_shield_health("failed", None), "not_checked")
@@ -228,7 +238,7 @@ class Tests(unittest.TestCase):
                              "stale_monitor_evidence")
         self.assertEqual(classify_shield_health("active", health, now=999),
                          "stale_monitor_evidence")
-        self.assertEqual(classify_shield_health("active", health, now=1240),
+        self.assertEqual(classify_shield_health("active", health, now=1240, activation_state="active"),
                          "local_monitor_healthy")
         for timestamp in (True, "1000", None):
             health["endpoint_reachability"]["checked_at_unix"] = timestamp
@@ -237,6 +247,53 @@ class Tests(unittest.TestCase):
         health["status"] = []
         self.assertEqual(classify_shield_health("active", health, now=1000),
                          "insufficient_evidence")
+
+    def test_current_activation_service_contradicts_monitor_until_recovery(self):
+        health = {
+            "status": "OK",
+            "checks": {name: True for name in SHIELD_REQUIRED_CHECKS},
+            "endpoint_reachability": {"checked_at_unix": 1000},
+        }
+        cases = (
+            ("failed", "activation_state_disagrees_with_monitor"),
+            ("inactive", "activation_state_disagrees_with_monitor"),
+            ("not_found", "activation_state_disagrees_with_monitor"),
+            ("activating", "activation_transitional"),
+            ("unknown", "monitor_healthy_activation_unconfirmed"),
+            ("active", "local_monitor_healthy"),
+        )
+        for state, expected in cases:
+            with self.subTest(state=state):
+                self.assertEqual(classify_shield_health("active", health, now=1000,
+                                                       activation_state=state), expected)
+        health["checks"]["activation_service"] = False
+        self.assertEqual(classify_shield_health("active", health, now=1000,
+                                               activation_state="active"),
+                         "activation_state_disagrees_with_monitor")
+        self.assertEqual(classify_shield_health("active", health, now=1000,
+                                               activation_state="failed"),
+                         "degraded_unclassified")
+
+    @patch(__name__ + ".run")
+    def test_report_does_not_authorize_recovery_when_monitor_disagrees(self, command):
+        def fake(args):
+            if args[0] == "ss":
+                return 0, "LISTEN 0 128 127.0.0.1:443 0.0.0.0:*"
+            state = "failed" if args[-1] == "joker-activation.service" else "active"
+            return 0, f"LoadState=loaded\nActiveState={state}\n"
+
+        command.side_effect = fake
+        now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        health = {
+            "status": "OK",
+            "checks": {name: True for name in SHIELD_REQUIRED_CHECKS},
+            "endpoint_reachability": {"checked_at_unix": now},
+        }
+        report = collect("timeweb", health)
+        self.assertEqual(report["shield_finding"], "activation_state_disagrees_with_monitor")
+        self.assertEqual(report["recovery_action"], "none")
+        self.assertEqual(report["external_reachability"], "not_checked")
+        self.assertEqual(report["tunnel"], "not_checked")
 
     def test_health_file_rejects_symlink_fifo_and_oversized_input(self):
         with tempfile.TemporaryDirectory() as directory:
