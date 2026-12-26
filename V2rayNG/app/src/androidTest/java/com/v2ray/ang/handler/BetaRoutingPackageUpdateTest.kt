@@ -9,6 +9,7 @@ import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.enums.EConfigType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,7 +29,13 @@ class BetaRoutingPackageUpdateTest {
 
     @Test fun prepareUserChoiceBeforePackageUpdate() {
         // Exercise the real SETTING store initialized by the target Application.
-        // This also proves that fresh-install eligibility survived app startup.
+        // The service supplies false for enabled or unknown Android lockdown.
+        MmkvManager.applyBetaRoutingBeforeTunnel(lockdownDisabled = false)
+        assertFalse(MmkvManager.decodeSettingsBool(PREF_PER_APP_PROXY, false))
+        assertFalse(MmkvManager.decodeSettingsBool(PREF_BYPASS_APPS, false))
+        assertNull(MmkvManager.decodeSettingsStringSet(PREF_PER_APP_PROXY_SET))
+
+        // The pending preset still applies when the service confirms lockdown is off.
         MmkvManager.applyBetaRoutingBeforeTunnel(lockdownDisabled = true)
         assertTrue(MmkvManager.decodeSettingsBool(PREF_PER_APP_PROXY, false))
         assertTrue(MmkvManager.decodeSettingsBool(PREF_BYPASS_APPS, false))
