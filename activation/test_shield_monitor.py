@@ -138,40 +138,50 @@ class ShieldTests(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
-    def test_concurrent_health_publications_do_not_share_temporary_files(self):
+    def test_late_older_health_publication_keeps_newer_observation(self):
         with tempfile.TemporaryDirectory() as work:
             directory = Path(work)
-            first = {"status": "OK"}
-            second = {"status": "DEGRADED"}
-            replace = m.os.replace
+            first = {"status": "OK", "observation_started_unix_ns": 10}
+            second = {"status": "DEGRADED", "observation_started_unix_ns": 20}
+            dump = json.dump
             temporary_paths = []
 
-            def overlapping_replace(source, destination):
-                temporary_paths.append(Path(source))
-                if len(temporary_paths) == 1:
-                    m.write_health_report(second)
-                    self.assertEqual(json.loads(destination.read_text()), second)
-                replace(source, destination)
+            def overlapping_dump(report, handle, **kwargs):
+                temporary_paths.append(Path(handle.name))
+                if report == first:
+                    self.assertTrue(m.write_health_report(second))
+                dump(report, handle, **kwargs)
 
             with patch.object(m, "STATE", directory), \
-                 patch.object(m.os, "replace", side_effect=overlapping_replace):
-                m.write_health_report(first)
+                 patch.object(m.json, "dump", side_effect=overlapping_dump):
+                self.assertFalse(m.write_health_report(first))
             self.assertEqual(len(set(temporary_paths)), 2)
-            self.assertEqual(json.loads((directory / "health.json").read_text()), first)
-            self.assertEqual(list(directory.iterdir()), [directory / "health.json"])
+            self.assertEqual(json.loads((directory / "health.json").read_text()), second)
+            self.assertEqual(list(directory.glob(".health-*")), [])
+
+    def test_future_or_legacy_report_does_not_block_replacement(self):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            destination = directory / "health.json"
+            report = {"status": "OK", "observation_started_unix_ns": 10}
+            with patch.object(m, "STATE", directory), patch.object(m.time, "time_ns", return_value=100):
+                for previous in ({}, {"observation_started_unix_ns": 200}):
+                    destination.write_text(json.dumps(previous), encoding="utf-8")
+                    self.assertTrue(m.write_health_report(report))
+                    self.assertEqual(json.loads(destination.read_text()), report)
 
     def test_failed_health_publication_keeps_previous_report(self):
         with tempfile.TemporaryDirectory() as work:
             directory = Path(work)
             report = directory / "health.json"
             with patch.object(m, "STATE", directory):
-                m.write_health_report({"status": "OK"})
+                m.write_health_report({"status": "OK", "observation_started_unix_ns": 10})
                 before = report.read_bytes()
                 with patch.object(m.os, "replace", side_effect=OSError):
                     with self.assertRaises(OSError):
-                        m.write_health_report({"status": "DEGRADED"})
+                        m.write_health_report({"status": "DEGRADED", "observation_started_unix_ns": 20})
             self.assertEqual(report.read_bytes(), before)
-            self.assertEqual(list(directory.iterdir()), [report])
+            self.assertEqual(list(directory.glob(".health-*")), [])
 
     def test_recovery_serializes_concurrent_attempts_and_keeps_cooldown(self):
         with tempfile.TemporaryDirectory() as work:

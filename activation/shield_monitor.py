@@ -153,13 +153,26 @@ def write_health_report(report):
             temporary = Path(handle.name)
             json.dump(report, handle, ensure_ascii=True)
             handle.write("\n")
-        os.replace(temporary, STATE / "health.json")
+        destination = STATE / "health.json"
+        with (STATE / "health-publish.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                previous = json.loads(destination.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                previous = {}
+            started = report["observation_started_unix_ns"]
+            prior = previous.get("observation_started_unix_ns") if isinstance(previous, dict) else None
+            if type(prior) is int and started < prior <= time.time_ns():
+                return False
+            os.replace(temporary, destination)
+            return True
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
 
 
 def health(recover=False):
+    observation_started = time.time_ns()
     checks = {}
     recovery = "not_requested"
     if recover and service("joker-activation.service") == "failed":
@@ -196,10 +209,13 @@ def health(recover=False):
     checks["disk_headroom"] = m["disk_free_mib"] >= 256 and m["disk_free_pct"] >= 5
     checks["load_headroom"] = m["load_1m"] <= 2 * m["cpu_count"]
     report = {"status": "OK" if all(checks.values()) else "DEGRADED",
+              "observation_started_unix_ns": observation_started,
               "scope": "VPS-local; not an external VPN handshake",
               "checks": checks, "metrics": m, "active_subscriptions": count, "recovery": recovery,
               "endpoint_reachability": reachability}
-    write_health_report(report)
+    if not write_health_report(report):
+        print("SHIELD_REPORT_SUPERSEDED")
+        return 1
     print(json.dumps(report, sort_keys=True))
     return 0 if all(checks.values()) else 1
 
