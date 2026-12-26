@@ -62,9 +62,12 @@ def inspect(root, relative, expected_digest, expected_mode):
         root_info = current.lstat()
     except OSError:
         return "root_unavailable"
-    if current.is_symlink() or not stat.S_ISDIR(root_info.st_mode):
+    if not stat.S_ISDIR(root_info.st_mode):
         return "unsafe"
-    for part in PurePosixPath(relative).parts:
+    if root_info.st_mode & 0o022:
+        return "unsafe_mode"
+    parts = PurePosixPath(relative).parts
+    for index, part in enumerate(parts):
         current = current / part
         try:
             info = current.lstat()
@@ -74,6 +77,11 @@ def inspect(root, relative, expected_digest, expected_mode):
             return "unreadable"
         if stat.S_ISLNK(info.st_mode):
             return "unsafe"
+        if index < len(parts) - 1:
+            if not stat.S_ISDIR(info.st_mode):
+                return "unsafe"
+            if info.st_mode & 0o022:
+                return "unsafe_mode"
     if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_SIZE:
         return "unsafe"
     digest = hashlib.sha256()
@@ -154,6 +162,21 @@ class Tests(unittest.TestCase):
         self.assertEqual(attest(manifest, self.root)["files"]["shield_monitor"], "match")
         self.target.chmod(0o770)
         self.assertEqual(attest(manifest, self.root)["files"]["shield_monitor"], "unsafe_mode")
+
+    def test_matching_file_in_writable_parent_does_not_attest(self):
+        manifest = self.manifest()
+        for directory in (self.root, self.root / "opt", self.target.parent):
+            for mode in (0o775, 0o757):
+                with self.subTest(directory=directory.name, mode=mode):
+                    original = stat.S_IMODE(directory.stat().st_mode)
+                    try:
+                        directory.chmod(mode)
+                        result = attest(manifest, self.root)
+                        self.assertEqual(result["status"], "drift")
+                        self.assertEqual(result["files"]["shield_monitor"], "unsafe_mode")
+                    finally:
+                        directory.chmod(original)
+        self.assertEqual(attest(manifest, self.root)["status"], "match")
 
     def test_symlink_and_special_file_are_unsafe(self):
         manifest = self.manifest()
