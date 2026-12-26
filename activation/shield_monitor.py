@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import datetime
+import fcntl
 import http.client
 import json
 import os
@@ -121,22 +122,33 @@ def endpoint_report():
             "checked_at_unix": int(time.time())}
 
 
+def recover_activation():
+    """Request at most one start per cooldown for a confirmed local failure."""
+    try:
+        with (STATE / "recovery.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "busy"
+            if service("joker-activation.service") != "failed":
+                return "failure_no_longer_confirmed"
+            marker = STATE / "last-recovery"
+            last = int(marker.read_text()) if marker.exists() else 0
+            now = int(time.time())
+            if now - last < 600:
+                return "cooldown"
+            marker.write_text(str(now))
+            rc, _ = command("systemctl", "start", "joker-activation.service")
+            return "start_requested" if rc == 0 else "start_failed"
+    except (OSError, ValueError):
+        return "state_error"
+
+
 def health(recover=False):
     checks = {}
     recovery = "not_requested"
-    activation = service("joker-activation.service")
-    if recover and activation == "failed":
-        marker = STATE / "last-recovery"
-        try:
-            last = int(marker.read_text()) if marker.exists() else 0
-            if int(time.time()) - last >= 600:
-                marker.write_text(str(int(time.time())))
-                rc, _ = command("systemctl", "start", "joker-activation.service")
-                recovery = "start_requested" if rc == 0 else "start_failed"
-            else:
-                recovery = "cooldown"
-        except (OSError, ValueError):
-            recovery = "state_error"
+    if recover and service("joker-activation.service") == "failed":
+        recovery = recover_activation()
     checks["activation_service"] = service("joker-activation.service") == "active"
     checks["docker"] = service("docker.service") == "active"
     checks["xray_container"] = command("docker", "inspect", "-f", "{{.State.Running}}", "amnezia-xray") == (0, "true")

@@ -137,6 +137,31 @@ class ShieldTests(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
+    def test_recovery_serializes_concurrent_attempts_and_keeps_cooldown(self):
+        with tempfile.TemporaryDirectory() as work:
+            nested = []
+
+            def start(*args):
+                nested.append(m.recover_activation())
+                return (1, "")
+
+            with patch.object(m, "STATE", Path(work)), \
+                 patch.object(m, "service", return_value="failed"), \
+                 patch.object(m, "command", side_effect=start) as command:
+                self.assertEqual(m.recover_activation(), "start_failed")
+                self.assertEqual(nested, ["busy"])
+                self.assertEqual(m.recover_activation(), "cooldown")
+                command.assert_called_once_with("systemctl", "start", "joker-activation.service")
+
+    def test_recovery_rechecks_local_failure_before_start(self):
+        with tempfile.TemporaryDirectory() as work:
+            with patch.object(m, "STATE", Path(work)), \
+                 patch.object(m, "service", return_value="active"), \
+                 patch.object(m, "command") as command:
+                self.assertEqual(m.recover_activation(), "failure_no_longer_confirmed")
+                self.assertFalse((Path(work) / "last-recovery").exists())
+                command.assert_not_called()
+
     def test_health_never_starts_docker_and_only_recovers_failed_activation(self):
         with tempfile.TemporaryDirectory() as work:
             with patch.object(m, "STATE", Path(work)), patch.object(m, "service", return_value="inactive"), patch.object(m, "command", return_value=(1, "")) as cmd, patch.object(m, "tcp", return_value=False), patch.object(m, "api", return_value=False), patch.object(m, "db_counts", return_value=0):
