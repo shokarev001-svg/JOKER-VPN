@@ -82,7 +82,17 @@ def classify_shield_health(unit_state, health, now=None, *, activation_state="un
         return "insufficient_evidence"
     if now is None:
         now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
-    if not 0 <= now - checked_at <= MAX_HEALTH_AGE_SECONDS:
+    oldest_observation = checked_at
+    if "observation_started_unix_ns" in health:
+        started_ns = health["observation_started_unix_ns"]
+        if type(started_ns) is not int or started_ns <= 0:
+            return "insufficient_evidence"
+        started = started_ns // 1_000_000_000
+        # The endpoint probe timestamps are rounded down to whole seconds.
+        if not 0 < started <= checked_at:
+            return "insufficient_evidence"
+        oldest_observation = started
+    if not oldest_observation <= checked_at <= now or now - oldest_observation > MAX_HEALTH_AGE_SECONDS:
         return "stale_monitor_evidence"
     checks = health["checks"]
     if any(type(checks.get(name)) is not bool for name in SHIELD_REQUIRED_CHECKS):
@@ -294,6 +304,26 @@ class Tests(unittest.TestCase):
         self.assertEqual(report["recovery_action"], "none")
         self.assertEqual(report["external_reachability"], "not_checked")
         self.assertEqual(report["tunnel"], "not_checked")
+
+    def test_monitor_ages_all_checks_from_start_when_available(self):
+        health = {
+            "status": "OK",
+            "checks": {name: True for name in SHIELD_REQUIRED_CHECKS},
+            "endpoint_reachability": {"checked_at_unix": 1240},
+            "observation_started_unix_ns": 1000_250_000_000,
+        }
+        def finding(now):
+            return classify_shield_health("active", health, now=now,
+                                          activation_state="active")
+
+        self.assertEqual(finding(1241), "stale_monitor_evidence")
+        self.assertEqual(finding(1240), "local_monitor_healthy")
+        for invalid_start in (True, None, "1000000000000", 1241_000_000_000):
+            with self.subTest(invalid_start=invalid_start):
+                health["observation_started_unix_ns"] = invalid_start
+                self.assertEqual(finding(1241), "insufficient_evidence")
+        del health["observation_started_unix_ns"]
+        self.assertEqual(finding(1241), "local_monitor_healthy")
 
     def test_health_file_rejects_symlink_fifo_and_oversized_input(self):
         with tempfile.TemporaryDirectory() as directory:
