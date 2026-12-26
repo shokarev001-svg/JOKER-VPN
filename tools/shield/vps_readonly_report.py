@@ -3,13 +3,18 @@
 import argparse
 import datetime
 import json
+import os
 from pathlib import Path
+import stat
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
 UNITS = ("xray.service", "joker-activation.service", "joker-shield.service")
 PORTS = (443, 8444)
+MAX_HEALTH_AGE_SECONDS = 240  # Same freshness window as activation/control_status.py.
+MAX_HEALTH_BYTES = 32768
 STATES = {"active", "inactive", "failed", "activating", "deactivating", "reloading"}
 SHIELD_REQUIRED_CHECKS = (
     "primary_api_https", "primary_local_tcp", "reserve_local_tcp",
@@ -61,15 +66,23 @@ def classify(units, listeners):
         return "xray_active_listener_present" if listener else "xray_active_listener_missing"
     return "listener_present_xray_not_active" if listener else "xray_not_active_no_listener"
 
-def classify_shield_health(unit_state, health):
+def classify_shield_health(unit_state, health, now=None):
     """Classify a sanitized monitor result without copying raw evidence."""
     if health is None:
         return "not_checked"
     if type(health) is not dict or type(health.get("checks")) is not dict:
         return "insufficient_evidence"
     status = health.get("status")
-    if status not in {"OK", "HEALTHY", "DEGRADED", "FAILED"}:
+    if status not in ("OK", "HEALTHY", "DEGRADED", "FAILED"):
         return "insufficient_evidence"
+    reachability = health.get("endpoint_reachability")
+    checked_at = reachability.get("checked_at_unix") if type(reachability) is dict else None
+    if type(checked_at) is not int or checked_at <= 0:
+        return "insufficient_evidence"
+    if now is None:
+        now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+    if not 0 <= now - checked_at <= MAX_HEALTH_AGE_SECONDS:
+        return "stale_monitor_evidence"
     checks = health["checks"]
     if any(type(checks.get(name)) is not bool for name in SHIELD_REQUIRED_CHECKS):
         return "insufficient_evidence"
@@ -79,6 +92,8 @@ def classify_shield_health(unit_state, health):
     sync_ok = checks["sync_last_result"] and checks["sync_recent"] and checks["sync_timer"]
     xray_ok = checks["xray_container"]
     if primary_https and primary_tcp and sync_ok and xray_ok:
+        if status in ("DEGRADED", "FAILED"):
+            return "degraded_unclassified"
         return ("healthy_result_but_systemd_failed" if unit_state == "failed"
                 else "local_monitor_healthy")
     if not primary_https and not primary_tcp and reserve_tcp and sync_ok and xray_ok:
@@ -93,12 +108,15 @@ def classify_shield_health(unit_state, health):
 
 def load_health(path):
     """Load a small regular local JSON file; never follow a symlink."""
-    target = Path(path)
-    stat = target.lstat()
-    if target.is_symlink() or not target.is_file() or stat.st_size < 2 or stat.st_size > 32768:
-        raise ValueError("unsafe shield health file")
-    with target.open("r", encoding="utf-8") as handle:
-        value = json.load(handle)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        meta = os.fstat(handle.fileno())
+        if not stat.S_ISREG(meta.st_mode) or not 2 <= meta.st_size <= MAX_HEALTH_BYTES:
+            raise ValueError("unsafe shield health file")
+        raw = handle.read(MAX_HEALTH_BYTES + 1)
+    if len(raw) > MAX_HEALTH_BYTES:
+        raise ValueError("oversized shield health file")
+    value = json.loads(raw.decode("utf-8"))
     if type(value) is not dict:
         raise ValueError("invalid shield health JSON")
     return value
@@ -155,16 +173,16 @@ class Tests(unittest.TestCase):
                 units = dict(base, **{"xray.service": state})
                 self.assertEqual(classify(units, {"443": listener}), expected)
     def test_shield_degraded_primary_with_reserve_is_not_server_outage(self):
-        health = {"status": "DEGRADED", "checks": {
+        health = {"status": "DEGRADED", "endpoint_reachability": {"checked_at_unix": 1000}, "checks": {
             "primary_api_https": False, "primary_local_tcp": False,
             "reserve_local_tcp": True, "sync_last_result": True,
             "sync_recent": True, "sync_timer": True, "xray_container": True,
         }}
         self.assertEqual(
-            classify_shield_health("failed", health),
+            classify_shield_health("failed", health, now=1000),
             "primary_path_degraded_reserve_available_systemd_failed")
         self.assertEqual(
-            classify_shield_health("active", health),
+            classify_shield_health("active", health, now=1000),
             "primary_path_degraded_reserve_available")
     def test_shield_health_failure_matrix(self):
         base = {
@@ -173,25 +191,71 @@ class Tests(unittest.TestCase):
             "sync_recent": True, "sync_timer": True, "xray_container": True,
         }
         cases = (
-            (dict(base), "local_monitor_healthy"),
-            (dict(base, primary_api_https=False), "primary_tls_degraded"),
-            (dict(base, primary_local_tcp=False, reserve_local_tcp=False),
+            ("OK", dict(base), "local_monitor_healthy"),
+            ("DEGRADED", dict(base), "degraded_unclassified"),
+            ("FAILED", dict(base), "degraded_unclassified"),
+            ("DEGRADED", dict(base, primary_api_https=False), "primary_tls_degraded"),
+            ("DEGRADED", dict(base, primary_local_tcp=False, reserve_local_tcp=False),
              "all_local_endpoint_paths_unavailable"),
-            (dict(base, sync_recent=False), "degraded_unclassified"),
+            ("DEGRADED", dict(base, sync_recent=False), "degraded_unclassified"),
         )
-        for checks, expected in cases:
+        for status, checks, expected in cases:
             with self.subTest(expected=expected):
                 self.assertEqual(
-                    classify_shield_health("active", {"status": "DEGRADED", "checks": checks}),
+                    classify_shield_health("active", {
+                        "status": status, "checks": checks,
+                        "endpoint_reachability": {"checked_at_unix": 1000},
+                    }, now=1000),
                     expected)
     def test_shield_health_rejects_missing_or_non_boolean_checks(self):
         self.assertEqual(classify_shield_health("failed", None), "not_checked")
         self.assertEqual(classify_shield_health("failed", {}), "insufficient_evidence")
-        health = {"status": "DEGRADED", "checks": {
-            name: True for name in SHIELD_REQUIRED_CHECKS}}
+        health = {"status": "DEGRADED", "endpoint_reachability": {"checked_at_unix": 1000},
+                  "checks": {name: True for name in SHIELD_REQUIRED_CHECKS}}
         health["checks"]["primary_api_https"] = 1
-        self.assertEqual(classify_shield_health("failed", health),
+        self.assertEqual(classify_shield_health("failed", health, now=1000),
                          "insufficient_evidence")
+    def test_monitor_uses_observation_time_even_if_file_is_recent(self):
+        health = {
+            "status": "OK",
+            "checks": {name: True for name in SHIELD_REQUIRED_CHECKS},
+            "endpoint_reachability": {"checked_at_unix": 1000},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "recent-copy.json"
+            copy.write_text(json.dumps(health), encoding="utf-8")
+            self.assertEqual(classify_shield_health("active", load_health(copy), now=1241),
+                             "stale_monitor_evidence")
+        self.assertEqual(classify_shield_health("active", health, now=999),
+                         "stale_monitor_evidence")
+        self.assertEqual(classify_shield_health("active", health, now=1240),
+                         "local_monitor_healthy")
+        for timestamp in (True, "1000", None):
+            health["endpoint_reachability"]["checked_at_unix"] = timestamp
+            self.assertEqual(classify_shield_health("active", health, now=1000),
+                             "insufficient_evidence")
+        health["status"] = []
+        self.assertEqual(classify_shield_health("active", health, now=1000),
+                         "insufficient_evidence")
+
+    def test_health_file_rejects_symlink_fifo_and_oversized_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            regular = root / "health.json"
+            regular.write_text("{}", encoding="utf-8")
+            self.assertEqual(load_health(regular), {})
+            link = root / "link"
+            link.symlink_to(regular)
+            with self.assertRaises(OSError):
+                load_health(link)
+            fifo = root / "fifo"
+            os.mkfifo(fifo)
+            with self.assertRaises(ValueError):
+                load_health(fifo)
+            regular.write_bytes(b"x" * (MAX_HEALTH_BYTES + 1))
+            with self.assertRaises(ValueError):
+                load_health(regular)
+
     @patch(__name__ + ".run", return_value=(None, "private"))
     def test_report(self, _):
         report = collect("timeweb")
@@ -216,8 +280,8 @@ def main():
         parser.error("--node required")
     try:
         health = load_health(args.shield_health_file) if args.shield_health_file else None
-    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
-        parser.error(str(exc))
+    except (OSError, ValueError):
+        parser.error("shield health file unavailable or invalid")
     print(json.dumps(collect(args.node, health), sort_keys=True))
     return 0
 
