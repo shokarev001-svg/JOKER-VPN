@@ -5,6 +5,10 @@ import json
 from pathlib import Path
 import time
 import unittest
+from unittest.mock import patch
+
+
+MAX_SAMPLE_INTERVAL_NS = 2_000_000_000
 
 
 def cpu_counters(text):
@@ -44,11 +48,18 @@ def memory_percent(text):
 
 def sample():
     stat = Path("/proc/stat")
+    started = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
     before = cpu_counters(stat.read_text())
     time.sleep(1)
     after = cpu_counters(stat.read_text())
     memory = memory_percent(Path("/proc/meminfo").read_text())
-    return {"schema": 1, "monotonic_ms": time.monotonic_ns() // 1_000_000,
+    # Use boot time for the measurement window so suspension counts as a delay.
+    # Keep the exported clock unchanged for existing consumers.
+    measured_at = time.monotonic_ns()
+    elapsed = time.clock_gettime_ns(time.CLOCK_BOOTTIME) - started
+    if not 0 < elapsed <= MAX_SAMPLE_INTERVAL_NS:
+        raise ValueError("resource sampling interval invalid")
+    return {"schema": 1, "monotonic_ms": measured_at // 1_000_000,
             "cpu_percent": cpu_percent(before, after), "memory_percent": memory}
 
 
@@ -96,6 +107,22 @@ class SampleTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(payload, {"schema": 1, "error": "resource_sample_unavailable"})
         self.assertNotIn("sensitive", json.dumps(payload))
+
+    def test_delayed_sample_is_rejected_and_next_sample_recovers(self):
+        before = "cpu 100 0 20 1000 5 0 0 0"
+        after = "cpu 130 0 20 1070 5 0 0 0"
+        memory = "MemTotal: 1000 kB\nMemAvailable: 250 kB"
+        with (
+            patch.object(Path, "read_text", side_effect=[before, after, memory] * 2),
+            patch.object(time, "sleep"),
+            patch.object(time, "monotonic_ns", return_value=9_000_000),
+            patch.object(time, "clock_gettime_ns",
+                         side_effect=[0, MAX_SAMPLE_INTERVAL_NS + 1,
+                                      10_000_000_000, 10_000_000_000 + MAX_SAMPLE_INTERVAL_NS]),
+        ):
+            self.assertEqual(safe_sample(), ({"schema": 1, "error": "resource_sample_unavailable"}, 1))
+            self.assertEqual(safe_sample(), ({"schema": 1, "monotonic_ms": 9,
+                                              "cpu_percent": 30, "memory_percent": 75}, 0))
 
     def test_success_is_unchanged(self):
         expected = {"schema": 1, "monotonic_ms": 7, "cpu_percent": 12,
