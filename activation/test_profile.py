@@ -3,13 +3,15 @@ import copy
 from contextlib import contextmanager
 import http.client
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import threading
 import unittest
 
-from configure_endpoint import public_endpoint
+from configure_endpoint import profile_report, public_endpoint, read_member_rows
 from server import ActivationHTTPServer, DAY, Ledger, ProfileUnavailable, validate_endpoint, handler
+from vpn_sync import SyncError, Xray, reconcile
 
 ENDPOINT = {'host': '8.8.8.8', 'port': 443, 'network': 'tcp', 'security': 'reality',
             'sni': 'www.example.com', 'short_id': '0123456789abcdef',
@@ -73,6 +75,52 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertEqual(current['status'], 'expired')
             self.assertIsNone(current['vpn'])
+
+    def test_activated_profile_stays_stable_during_xray_sync_failure_and_retry(self):
+        config = {'inbounds': [{
+            'tag': 'joker-vless', 'protocol': 'vless', 'port': 443,
+            'streamSettings': {'network': 'tcp', 'security': 'reality'},
+            'settings': {'clients': [{'flow': ENDPOINT['flow']}]},
+        }]}
+        runtime = {'users': []}
+        accept_add = False
+
+        def run_xray(args, *, input, **kwargs):
+            if args[4] == 'cat':
+                return subprocess.CompletedProcess(args, 0, json.dumps(config), '')
+            if args[6] == 'inbounduser':
+                return subprocess.CompletedProcess(args, 0, json.dumps(runtime), '')
+            self.assertEqual(args[6], 'adu')
+            if accept_add:
+                client = json.loads(input)['inbounds'][0]['settings']['clients'][0]
+                runtime['users'].append({'email': client['email'], 'account': {
+                    '_TypedMessage_': 'xray.proxy.vless.Account',
+                    'id': client['id'], 'flow': client['flow'],
+                }})
+            # A zero exit code alone is not evidence that Xray added the client.
+            return subprocess.CompletedProcess(args, 0, '', '')
+
+        def diagnostic():
+            return profile_report(ENDPOINT, ENDPOINT, read_member_rows(self.ledger.path), runtime, self.now)
+
+        xray = Xray(run_xray)
+        with self.activation_http() as request:
+            code, activation = request({'key': self.ledger.issue(1)}, self.token, '/v1/redeem')
+            self.assertEqual((code, activation['status']), (200, 'active'))
+            code, initial = request({'include_profile': True}, self.token)
+            self.assertEqual(code, 200)
+            self.assertIsNotNone(initial['vpn'])
+            self.assertEqual(diagnostic()['missing'], 1)
+
+            with self.assertRaisesRegex(SyncError, 'Reconciliation not confirmed'):
+                reconcile(self.ledger.path, xray, apply=True, clock=self.ledger.clock)
+            self.assertEqual(diagnostic()['result'], 'MISMATCH')
+
+            accept_add = True
+            summary = reconcile(self.ledger.path, xray, apply=True, clock=self.ledger.clock)
+            self.assertTrue(summary['verified'])
+            self.assertEqual(diagnostic()['result'], 'PARAMETERS_MATCH')
+            self.assertEqual(request({'include_profile': True}, self.token), (200, initial))
 
     def test_expiry_hides_profile_and_renewal_retains_identity(self):
         self.ledger.status(self.token, self.ledger.issue(1))
