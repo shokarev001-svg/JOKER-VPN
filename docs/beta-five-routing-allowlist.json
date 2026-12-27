@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "verified_at_utc": "2026-12-20T17:16:00Z",
+  "apps": [
+    {
+      "name": "gosuslugi",
+      "package": "ru.rostel",
+      "source": "https://play.google.com/store/apps/details?id=ru.rostel"
+    },
+    {
+      "name": "sberbank_online",
+      "package": "ru.sberbankmobile",
+      "source": "https://www.rustore.ru/catalog/app/ru.sberbankmobile"
+    },
+    {
+      "name": "avito",
+      "package": "com.avito.android",
+      "source": "https://www.rustore.ru/catalog/app/com.avito.android"
+    }
+  ]
+}

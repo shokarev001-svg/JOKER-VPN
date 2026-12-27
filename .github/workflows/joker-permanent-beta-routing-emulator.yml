@@ -1,0 +1,263 @@
+name: JOKER Permanent beta routing emulator
+on:
+  pull_request:
+    paths:
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/handler/BetaRoutingPreferences.kt'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt'
+      - 'V2rayNG/app/src/androidTest/java/com/v2ray/ang/handler/BetaRouting*Test.kt'
+      - '.github/workflows/joker-permanent-beta-routing-emulator.yml'
+permissions:
+  contents: read
+jobs:
+  routing-update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      JOKER_ACTIVATION_URL: ""
+      JOKER_SUPPORT_ENABLED: "false"
+      ORG_GRADLE_PROJECT_jokerSelfRecovery: "false"
+      ORG_GRADLE_PROJECT_jokerFiveUserRouting: "true"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Prepare isolated Android build
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -R libs/. V2rayNG/app/libs/
+          TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
+          curl --fail --location --retry 3 \
+            "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar" \
+            --output V2rayNG/app/libs/libv2ray.aar
+          test -s V2rayNG/app/libs/libv2ray.aar
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("V2rayNG/app/build.gradle.kts")
+          text = p.read_text()
+          old = 'applicationId = "com.joker.vpn"'
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, 'applicationId = "com.joker.vpn.app"'))
+          p = Path("V2rayNG/app/src/main/res/xml/shortcuts.xml")
+          text = p.read_text()
+          old = 'android:targetPackage="com.v2ray.ang"'
+          assert old in text
+          p.write_text(text.replace(old, 'android:targetPackage="com.joker.vpn.app"'))
+          PY
+      - name: Assemble baseline and candidate
+        working-directory: V2rayNG
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          text = p.read_text()
+          assert text.count("versionCode = 758") == 1
+          p.write_text(text.replace("versionCode = 758", "versionCode = 100026"))
+          PY
+          ./gradlew :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64 --no-daemon
+          baseline=$(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk' -print -quit)
+          test -s "$baseline"
+          cp "$baseline" "$RUNNER_TEMP/routing-baseline.apk"
+          sed -i 's/versionCode = 100026/versionCode = 100027/' app/build.gradle.kts
+          ./gradlew :app:assemblePlaystoreDebug :app:assemblePlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 --no-daemon
+
+          # Keep the candidate artifacts before rebuilding with the preset disabled.
+          mapfile -t candidates < <(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk')
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/playstore/debug -name '*androidTest.apk')
+          test "${#candidates[@]}" -eq 1
+          test "${#tests[@]}" -eq 1
+          cp "${candidates[0]}" "$RUNNER_TEMP/routing-candidate.apk"
+          cp "${tests[0]}" "$RUNNER_TEMP/routing-tests.apk"
+
+          # Rehearse a forward recovery of the routing preset with a higher version code.
+          sed -i 's/versionCode = 100027/versionCode = 100028/' app/build.gradle.kts
+          ./gradlew :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64 -PjokerFiveUserRouting=false --no-daemon
+          find app/build/generated -name BuildConfig.java \
+            -exec grep -lF 'JOKER_FIVE_USER_ROUTING = false;' {} + | grep .
+          mapfile -t recovery < <(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk')
+          test "${#recovery[@]}" -eq 1
+          cp "${recovery[0]}" "$RUNNER_TEMP/routing-recovery.apk"
+
+          # Rebuild the legacy Preview package identity for an x86_64 emulator.
+          sed -i 's/applicationId = "com.joker.vpn.app"/applicationId = "com.joker.vpn.preview"/' app/build.gradle.kts
+          sed -i 's/android:targetPackage="com.joker.vpn.app"/android:targetPackage="com.joker.vpn.preview"/' \
+            app/src/main/res/xml/shortcuts.xml
+          ./gradlew :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64 --no-daemon
+          mapfile -t previews < <(find app/build/outputs/apk/playstore/debug -name '*x86_64.apk')
+          test "${#previews[@]}" -eq 1
+          cp "${previews[0]}" "$RUNNER_TEMP/routing-preview.apk"
+      - name: Verify clean install and in-place update offline
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/routing-android-home"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$sdk/avdmanager" create avd --name routing_lab \
+            --package "system-images;android-35;google_apis;x86_64" --force
+          test -f "$ANDROID_AVD_HOME/routing_lab.avd/config.ini"
+          export ANDROID_SERIAL=emulator-5554
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" start-server
+          "$ANDROID_HOME/emulator/emulator" -avd routing_lab -port 5554 -accel on \
+            -cores 2 -memory 2048 -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader_indirect -no-snapshot -wipe-data >"$RUNNER_TEMP/routing-emulator.log" 2>&1 &
+          pid=$!
+          trap 'timeout 10 "$adb" emu kill >/dev/null 2>&1 || true; kill "$pid" 2>/dev/null || true' EXIT
+          deadline=$((SECONDS+300))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            kill -0 "$pid"
+            if [ "$(timeout 5 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(timeout 5 "$adb" shell getprop sys.boot_completed | tr -d "\r")" = 1
+          "$adb" shell cmd connectivity airplane-mode enable
+          "$adb" shell svc wifi disable
+          "$adb" shell svc data disable
+          test "$("$adb" shell settings get global airplane_mode_on | tr -d "\r")" = 1
+
+          baseline="$RUNNER_TEMP/routing-baseline.apk"
+          candidates=("$RUNNER_TEMP/routing-candidate.apk")
+          tests=("$RUNNER_TEMP/routing-tests.apk")
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          old=$("$aapt" dump badging "$baseline" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          new=$("$aapt" dump badging "${candidates[0]}" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          test -n "$old"
+          test "$old" = 4100026
+          test "$new" = 4100027
+          test "$old" -lt "$new"
+          test "$("$aapt" dump badging "$baseline" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)" = com.joker.vpn.app
+          test "$("$aapt" dump badging "${candidates[0]}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)" = com.joker.vpn.app
+          preview=com.joker.vpn.preview
+          preview_apk="$RUNNER_TEMP/routing-preview.apk"
+          preview_identity=$("$aapt" dump badging "$preview_apk" | sed -n '/^package: /p')
+          printf '%s\n' "$preview_identity" | grep -F "package: name='$preview' "
+
+          # Use a certificate unrelated to the permanent-package test certificate.
+          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          mismatch_dir=$(mktemp -d "$RUNNER_TEMP/routing-signature-mismatch.XXXXXX")
+          keytool -genkeypair -keystore "$mismatch_dir/test.p12" \
+            -storetype PKCS12 -storepass ci-test-only -alias mismatch \
+            -dname 'CN=JOKER Emulator Mismatch Fixture' -keyalg RSA -keysize 2048 -validity 1
+          "$apksigner" sign --ks "$mismatch_dir/test.p12" --ks-pass pass:ci-test-only \
+            --out "$mismatch_dir/preview.apk" "$preview_apk"
+          "$apksigner" verify "$mismatch_dir/preview.apk"
+          "$adb" install "$mismatch_dir/preview.apk" | grep -Fx 'Success'
+          "$adb" shell "run-as $preview sh -c 'mkdir -p files && printf %s preview-state > files/ci-coexistence'"
+          assert_preview_preserved() {
+            local state
+            state=$("$adb" shell run-as "$preview" cat files/ci-coexistence | tr -d '\r')
+            test "$state" = preview-state
+          }
+          "$adb" install "$baseline"
+          assert_preview_preserved
+          "$adb" install "${tests[0]}"
+          pkg=com.joker.vpn.app
+
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class com.v2ray.ang.handler.BetaRoutingPreferencesTest \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/defaults.txt"
+          grep -F 'OK (3 tests)' "$RUNNER_TEMP/defaults.txt"
+
+          cls=com.v2ray.ang.handler.BetaRoutingPackageUpdateTest
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class "$cls#prepareUserChoiceBeforePackageUpdate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/prepare.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/prepare.txt"
+          # Isolate a signing conflict from version and manifest differences.
+          "$apksigner" sign --ks "$mismatch_dir/test.p12" --ks-pass pass:ci-test-only \
+            --out "$mismatch_dir/candidate.apk" "${candidates[0]}"
+          "$apksigner" verify "$mismatch_dir/candidate.apk"
+          if mismatch_output=$("$adb" install -r "$mismatch_dir/candidate.apk" 2>&1); then
+            echo "Android unexpectedly accepted a candidate signed by an unrelated certificate" >&2
+            exit 1
+          fi
+          printf '%s\n' "$mismatch_output" | grep -F 'INSTALL_FAILED_UPDATE_INCOMPATIBLE'
+          baseline_version=$("$adb" shell dumpsys package "$pkg" |
+            sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1 | tr -d '\r')
+          test "$baseline_version" = "$old"
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-signature-conflict.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-signature-conflict.txt"
+
+          "$adb" install -r "${candidates[0]}" | grep -Fx 'Success'
+          "$adb" install -r "${tests[0]}" | grep -Fx 'Success'
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/verify.txt"
+
+          "$adb" reboot
+          timeout 120 "$adb" wait-for-device
+          reboot_deadline=$((SECONDS+240))
+          while [ "$SECONDS" -lt "$reboot_deadline" ]; do
+            if [ "$(timeout 5 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(timeout 5 "$adb" shell getprop sys.boot_completed | tr -d "\r")" = 1
+          "$adb" shell cmd connectivity airplane-mode enable
+          "$adb" shell svc wifi disable
+          "$adb" shell svc data disable
+          test "$("$adb" shell settings get global airplane_mode_on | tr -d "\r")" = 1
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-reboot.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-reboot.txt"
+
+          set +e
+          downgrade_output=$("$adb" install -r "$baseline" 2>&1)
+          downgrade_status=$?
+          set -e
+          test "$downgrade_status" -ne 0
+          printf '%s\n' "$downgrade_output" | grep -F 'INSTALL_FAILED_VERSION_DOWNGRADE'
+          installed_version=$(
+            "$adb" shell dumpsys package "$pkg" |
+              sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' |
+              head -1 |
+              tr -d "\r"
+          )
+          test "$installed_version" = 4100027
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-rejected-downgrade.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-rejected-downgrade.txt"
+          echo "Offline emulator verified com.joker.vpn.app 4100026 -> 4100027, persistence across reboot, and fail-closed downgrade rejection without data loss."
+
+          recovery="$RUNNER_TEMP/routing-recovery.apk"
+          recovery_identity=$("$aapt" dump badging "$recovery" | sed -n '/^package: /p')
+          printf '%s\n' "$recovery_identity" | grep -F "package: name='$pkg' versionCode='4100028'"
+          "$adb" install -r "$recovery" | grep -Fx 'Success'
+          installed_version=$(
+            "$adb" shell dumpsys package "$pkg" |
+              sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' |
+              head -1 |
+              tr -d "\r"
+          )
+          test "$installed_version" = 4100028
+          timeout 120 "$adb" shell am instrument -w -r \
+            -e class "$cls#verifyUserChoiceAfterPackageUpdate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/verify-after-forward-recovery.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/verify-after-forward-recovery.txt"
+          assert_preview_preserved
+          echo "Preview and permanent packages coexist with different certificates; the Preview data marker survived install, update, and recovery."
+          echo "Forward recovery 4100028 installed over 4100027 with the preset disabled and test data preserved."

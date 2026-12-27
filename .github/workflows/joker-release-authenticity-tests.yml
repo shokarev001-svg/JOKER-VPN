@@ -2,6 +2,16 @@ name: JOKER Release Authenticity — regression
 on:
   push:
     branches: [beta/release-authenticity, beta/playstore-version-check, beta/fix-release-identity-sdk37]
+  pull_request:
+    paths:
+      - '.github/signing/**'
+      - 'V2rayNG/app/src/main/AndroidManifest.xml'
+      - 'V2rayNG/app/src/main/res/xml/network_security_config.xml'
+      - 'docs/beta-five-routing-allowlist.json'
+      - 'tools/shield/check_beta_routing_allowlist.py'
+      - 'V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt'
+      - '.github/workflows/joker-signed.yml'
+      - '.github/workflows/joker-release-authenticity-tests.yml'
 permissions:
   contents: read
 jobs:
@@ -15,3 +25,9 @@ jobs:
       - run: python3 activation/tracked_secret_gate.py
       - run: python3 -m unittest discover -s activation -v
       - run: python3 -m unittest discover -s .github/signing -v
+      - run: python3 .github/signing/network_security.py V2rayNG/app/src/main/res/xml/network_security_config.xml
+      - run: python3 tools/shield/check_beta_routing_allowlist.py --self-test
+      - run: |
+          python3 tools/shield/check_beta_routing_allowlist.py \
+            --manifest docs/beta-five-routing-allowlist.json \
+            --kotlin V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt

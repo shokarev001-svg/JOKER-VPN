@@ -29,6 +29,7 @@ data class MembershipUiState(
 
 sealed interface MembershipAction {
     data object Refresh : MembershipAction
+    data class RefreshProfile(val name: String) : MembershipAction
     data class Redeem(val key: String, val profileName: String? = null) : MembershipAction
     data class PrepareProfile(val name: String) : MembershipAction
     data object IssueRecovery : MembershipAction
@@ -66,7 +67,7 @@ class MembershipController(private val source: MembershipSource, private val sco
             return
         }
         val redemption = action as? MembershipAction.Redeem
-        val profileName = redemption?.profileName
+        val profileName = redemption?.profileName ?: (action as? MembershipAction.RefreshProfile)?.name
         if (profileName != null && (profileName.isBlank() || profileName.length > 100)) {
             mutableState.value = state.value.copy(error = MembershipError.PROFILE_UNAVAILABLE, profileSaved = false)
             return
@@ -77,13 +78,19 @@ class MembershipController(private val source: MembershipSource, private val sco
             return
         }
         // Do not present cached remaining days as a fresh server-verified entitlement.
+        // A refresh may still retain the already confirmed on-device profile as rollback.
+        val preserveSavedProfile = action is MembershipAction.RefreshProfile && state.value.profileSaved
         mutableState.value = MembershipUiState(true, loading = true)
         scope.launch {
             try {
+                if (action is MembershipAction.RefreshProfile) {
+                    mutableState.value = refreshProfile(action.name, preserveSavedProfile)
+                    return@launch
+                }
                 val membership = if (action is MembershipAction.PrepareProfile) source.prepareProfile(action.name) else source.fetch(key)
                 if (redemption != null && profileName != null && membership.status == "active") {
-                    // Redemption and profile retrieval are separate requests. A profile failure
-                    // must not conceal a successful redemption or require another voucher.
+                    // Redemption and profile retrieval remain separate. A failed
+                    // profile request must not conceal a successful redemption.
                     try {
                         val prepared = source.prepareProfile(profileName)
                         mutableState.value = MembershipUiState(true, membership = prepared,
@@ -99,10 +106,28 @@ class MembershipController(private val source: MembershipSource, private val sco
             } catch (error: CancellationException) {
                 throw error
             } catch (error: MembershipException) {
-                mutableState.value = MembershipUiState(true, error = error.reason)
+                mutableState.value = MembershipUiState(true, error = error.reason,
+                    profileSaved = preserveSavedProfile)
             }
         }
     }
+
+    private suspend fun refreshProfile(name: String, preserveSavedProfile: Boolean): MembershipUiState {
+        return try {
+            val membership = source.prepareProfile(name)
+            MembershipUiState(true, membership = membership, profileSaved = membership.status == "active")
+        } catch (error: MembershipException) {
+            // Profile or storage failures can leave the subscription valid.
+            // A network timeout should not trigger a second request.
+            if (error.reason != MembershipError.PROFILE_UNAVAILABLE && error.reason != MembershipError.STORAGE) {
+                throw error
+            }
+            val membership = source.fetch()
+            MembershipUiState(true, membership = membership, error = error.reason,
+                profileSaved = preserveSavedProfile && membership.status == "active")
+        }
+    }
+
     private fun onRecovery(action: MembershipAction) {
         val previous = state.value.copy(recoveryCode = null)
         if (!recoveryConfigured) {

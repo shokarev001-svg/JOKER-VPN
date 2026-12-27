@@ -38,6 +38,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Enforce permanent closed-beta signing policy
+        run: |
+          python3 .github/signing/signing_policy.py \
+            --approve-signing "${{ inputs.approve_signing }}" \
+            --enable-five-user-routing "${{ inputs.enable_five_user_routing }}" \
+            --enable-self-recovery "${{ inputs.enable_self_recovery }}"
+      - name: Verify reviewed direct-app allowlist before build
+        run: |
+          python3 tools/shield/check_beta_routing_allowlist.py --self-test
+          python3 tools/shield/check_beta_routing_allowlist.py \
+            --manifest docs/beta-five-routing-allowlist.json \
+            --kotlin V2rayNG/app/src/main/java/com/v2ray/ang/joker/shield/BetaDirectAppDefaults.kt
+      - name: Verify permanent Android network policy before build
+        run: python3 .github/signing/network_security.py V2rayNG/app/src/main/res/xml/network_security_config.xml
       - uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: '14742923'
@@ -133,7 +147,7 @@ jobs:
 
   sign:
     needs: build
-    if: github.ref == 'refs/heads/feature/joker-activation' && inputs.approve_signing == true
+    if: github.ref == 'refs/heads/feature/joker-activation' && inputs.approve_signing == true && inputs.enable_five_user_routing == true && inputs.enable_self_recovery == false
     environment: joker-production-signing
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -159,6 +173,16 @@ jobs:
           grep -Eq '^[0-9a-f]{64}  JOKER-unsigned.apk$' unsigned-apk/SHA256SUMS
           (cd unsigned-apk && sha256sum -c SHA256SUMS)
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging unsigned-apk/JOKER-unsigned.apk > "$RUNNER_TEMP/unsigned-badging.txt"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print unsigned-apk/JOKER-unsigned.apk > "$RUNNER_TEMP/unsigned-manifest.xml"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump resources unsigned-apk/JOKER-unsigned.apk > "$RUNNER_TEMP/unsigned-resources.txt"
+          network_path=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources value --config default --name network_security_config --type xml unsigned-apk/JOKER-unsigned.apk)
+          case "$network_path" in
+            /res/*.xml|res/*.xml) ;;
+            *) echo "Refusing unexpected compiled network policy path" >&2; exit 1 ;;
+          esac
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml --file "$network_path" unsigned-apk/JOKER-unsigned.apk \
+            > "$RUNNER_TEMP/compiled-network-security.xml"
+          python3 .github/signing/network_security.py "$RUNNER_TEMP/compiled-network-security.xml"
           PYTHONPATH=.github/signing python3 - <<'PY'
           import os
           from pathlib import Path
@@ -168,6 +192,8 @@ jobs:
           with Path(os.environ['GITHUB_ENV']).open('a') as env:
               env.write(f'JOKER_EXPECTED_VERSION={expected}\n')
           PY
+          python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/unsigned-manifest.xml" \
+            --resources "$RUNNER_TEMP/unsigned-resources.txt"
       - name: Require permanent signing key
         env:
           JOKER_SIGNING_JSON: ${{ secrets.JOKER_SIGNING_JSON }}
@@ -207,6 +233,16 @@ jobs:
             echo 'Refusing debuggable permanent APK' >&2
             exit 1
           fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print signed-apk/JOKER-VPN-arm64-v8a.apk > "$RUNNER_TEMP/signed-manifest.xml"
+          "$TOOLS/aapt2" dump resources signed-apk/JOKER-VPN-arm64-v8a.apk > "$RUNNER_TEMP/signed-resources.txt"
+          signed_network_path=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources value --config default --name network_security_config --type xml signed-apk/JOKER-VPN-arm64-v8a.apk)
+          case "$signed_network_path" in
+            /res/*.xml|res/*.xml) ;;
+            *) echo "Refusing unexpected signed network policy path" >&2; exit 1 ;;
+          esac
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" resources xml --file "$signed_network_path" signed-apk/JOKER-VPN-arm64-v8a.apk > "$RUNNER_TEMP/signed-network-security.xml"
+          python3 .github/signing/network_security.py "$RUNNER_TEMP/signed-network-security.xml"
+          python3 .github/signing/manifest_identity.py "$RUNNER_TEMP/signed-manifest.xml" --resources "$RUNNER_TEMP/signed-resources.txt"
           cp "$RUNNER_TEMP/joker-signing/certificate.sha256" signed-apk/signing-certificate.sha256
           sha256sum signed-apk/JOKER-VPN-arm64-v8a.apk > signed-apk/APK.sha256
       - name: Generate official release identity
