@@ -1,5 +1,6 @@
 import base64
 import copy
+from contextlib import contextmanager
 import http.client
 import json
 from pathlib import Path
@@ -39,6 +40,28 @@ class ProfileTest(unittest.TestCase):
         self.assertNotIn(self.token, json.dumps(first))
         self.assertNotIn(key, json.dumps(first))
         self.assertNotIn('privateKey', json.dumps(first))
+
+    def test_profile_status_reads_committed_snapshot_during_ledger_write(self):
+        self.ledger.status(self.token, self.ledger.issue(1))
+        previous = self.ledger.status(self.token, include_profile=True)
+        connect = self.ledger.connect
+
+        @contextmanager
+        def connect_without_wait():
+            with connect() as db:
+                db.execute("PRAGMA busy_timeout=0")
+                yield db
+
+        self.ledger.connect = connect_without_wait
+        with connect() as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute("UPDATE members SET expires = ? WHERE token_hash = ?",
+                           (self.now, self.ledger.digest(self.token)))
+            self.assertEqual(self.ledger.status(self.token, include_profile=True), previous)
+
+        current = self.ledger.status(self.token, include_profile=True)
+        self.assertEqual(current["status"], "expired")
+        self.assertIsNone(current["vpn"])
 
     def test_expiry_hides_profile_and_renewal_retains_identity(self):
         self.ledger.status(self.token, self.ledger.issue(1))

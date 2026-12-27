@@ -209,8 +209,9 @@ class Ledger:
             raise Rejected('invalid_key')
         owner = self.digest(token)
         with self.connect() as db:
-            # One transaction prevents concurrent redemption and lost extensions.
-            db.execute('BEGIN IMMEDIATE')
+            # Read-only status uses a consistent snapshot without reserving the
+            # write lock. Redemption still serializes competing extensions.
+            db.execute('BEGIN IMMEDIATE' if key is not None else 'BEGIN')
             now = int(self.clock())
             if db.execute("SELECT 1 FROM revoked_tokens WHERE token_hash=?", (owner,)).fetchone():
                 raise Rejected('revoked_token')
