@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Offline, read-only attestation of an installed SHIELD candidate."""
 import argparse
+import contextlib
 import hashlib
+import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
@@ -14,6 +17,7 @@ SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 ALLOWED_PREFIXES = ("opt/joker-shield/", "etc/systemd/system/")
 MAX_FILE_SIZE = 2 * 1024 * 1024
+MAX_MANIFEST_SIZE = 65536
 
 
 def validate_manifest(value):
@@ -48,12 +52,15 @@ def validate_manifest(value):
 
 
 def load_manifest(path):
-    source = Path(path)
-    info = source.lstat()
-    if source.is_symlink() or not source.is_file() or info.st_size < 2 or info.st_size > 65536:
-        raise ValueError("unsafe manifest file")
-    with source.open("r", encoding="utf-8") as handle:
-        return validate_manifest(json.load(handle))
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 2 <= info.st_size <= MAX_MANIFEST_SIZE:
+            raise ValueError("unsafe manifest file")
+        data = handle.read(MAX_MANIFEST_SIZE + 1)
+    if len(data) > MAX_MANIFEST_SIZE:
+        raise ValueError("oversized manifest file")
+    return validate_manifest(json.loads(data.decode("utf-8")))
 
 
 def inspect(root, relative, expected_digest, expected_mode):
@@ -202,6 +209,30 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_manifest(value)
 
+    def test_manifest_input_rejects_unsafe_file_types_and_size(self):
+        manifest = self.root / "release.json"
+        manifest.write_text(json.dumps(self.manifest()), encoding="utf-8")
+        self.assertEqual(load_manifest(manifest), self.manifest())
+        link = self.root / "manifest-link"
+        link.symlink_to(manifest)
+        fifo = self.root / "manifest-fifo"
+        os.mkfifo(fifo)
+        oversized = self.root / "oversized.json"
+        oversized.write_bytes(b" " * 65537)
+        for candidate in (link, fifo, oversized):
+            with self.subTest(candidate=candidate.name), self.assertRaises((OSError, ValueError)):
+                load_manifest(candidate)
+        self.assertEqual(load_manifest(manifest), self.manifest())
+
+    def test_cli_error_does_not_disclose_manifest_location(self):
+        path = self.root / "restricted-owner-path.json"
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output), self.assertRaises(SystemExit) as result:
+            main(["--manifest", str(path)])
+        self.assertEqual(result.exception.code, 2)
+        self.assertIn("manifest could not be opened safely", output.getvalue())
+        self.assertNotIn(str(path), output.getvalue())
+
     def test_report_contains_no_paths_or_file_contents(self):
         result = json.dumps(attest(self.manifest(), self.root))
         self.assertNotIn(str(self.root), result)
@@ -209,12 +240,12 @@ class Tests(unittest.TestCase):
         self.assertNotIn("opt/joker-shield", result)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest")
     parser.add_argument("--root", default="/")
     parser.add_argument("--self-test", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.self_test:
         result = unittest.TextTestRunner().run(
             unittest.defaultTestLoader.loadTestsFromTestCase(Tests))
@@ -223,7 +254,11 @@ def main():
         parser.error("--manifest required")
     try:
         report = attest(load_manifest(args.manifest), args.root)
-    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+    except OSError:
+        parser.error("manifest could not be opened safely")
+    except (UnicodeError, json.JSONDecodeError):
+        parser.error("invalid manifest encoding or JSON")
+    except ValueError as exc:
         parser.error(str(exc))
     print(json.dumps(report, sort_keys=True))
     return 0 if report["status"] == "match" else 1
