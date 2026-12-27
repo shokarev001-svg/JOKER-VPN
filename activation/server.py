@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import time
 import uuid
 from admin_audit import record_action
@@ -209,8 +210,9 @@ class Ledger:
             raise Rejected('invalid_key')
         owner = self.digest(token)
         with self.connect() as db:
-            # One transaction prevents concurrent redemption and lost extensions.
-            db.execute('BEGIN IMMEDIATE')
+            # Read-only status uses a consistent snapshot without reserving the
+            # write lock. Redemption still serializes competing extensions.
+            db.execute('BEGIN IMMEDIATE' if key is not None else 'BEGIN')
             now = int(self.clock())
             if db.execute("SELECT 1 FROM revoked_tokens WHERE token_hash=?", (owner,)).fetchone():
                 raise Rejected('revoked_token')
@@ -254,6 +256,15 @@ class Ledger:
                         raise ProfileUnavailable()
                     result['vpn'] = dict(self.endpoint, schema=1, id=str(identity))
             return result
+
+
+class ActivationHTTPServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # The default handler writes the client address and traceback to stderr.
+        # Routine disconnects need no log, and unexpected errors use a fixed label.
+        error = sys.exc_info()[1]
+        if not isinstance(error, (BrokenPipeError, ConnectionResetError, TimeoutError)):
+            print("ACTIVATION_REQUEST_FAILED", file=sys.stderr)
 
 
 def handler(ledger):
@@ -333,7 +344,6 @@ def main():
     args = parser.parse_args()
     if args.command in ('rotate-profile', 'transfer-membership'):
         # Refuse to create an empty ledger or run migrations for an admin operation.
-        import sys
         owner = sys.stdin.readline(66).strip()
         transferring = args.command == 'transfer-membership'
         target = sys.stdin.readline(66).strip() if transferring else None
@@ -366,7 +376,7 @@ def main():
     if args.command == 'issue':
         print(ledger.issue(args.days, args.valid_days))
     else:
-        ThreadingHTTPServer(('127.0.0.1', args.port), handler(ledger)).serve_forever()
+        ActivationHTTPServer(('127.0.0.1', args.port), handler(ledger)).serve_forever()
 
 
 if __name__ == '__main__':
