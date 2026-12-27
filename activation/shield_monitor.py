@@ -100,6 +100,14 @@ def scheduled_backups(directory):
     return sorted(candidates, reverse=True)
 
 
+def is_protected_backup(path):
+    try:
+        meta = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(meta.st_mode) and not meta.st_mode & 0o077 and meta.st_size > 0
+
+
 def backup_fresh(directory, now=None, max_age=36 * 3600):
     """Check that the latest scheduled backup is recent and protected, not its contents."""
     now = time.time() if now is None else now
@@ -111,8 +119,7 @@ def backup_fresh(directory, now=None, max_age=36 * 3600):
         if not candidates:
             return False
         latest = candidates[0]
-        meta = latest.lstat()
-        if not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o077 or meta.st_size <= 0:
+        if not is_protected_backup(latest):
             return False
         stamp = datetime.datetime.strptime(latest.name, BACKUP_STAMP_FORMAT)
         age = now - stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
@@ -306,8 +313,10 @@ def backup(source=DB, directory=STATE / "backups", keep=7):
         finally:
             os.close(directory_fd)
         # A future-dated file after a clock correction must not displace
-        # the backup just validated and published by this run.
-        retained = [path for path in scheduled_backups(directory) if path.name <= target.name]
+        # the backup just validated and published by this run. Leave unsafe
+        # entries untouched and do not count them toward protected retention.
+        retained = [path for path in scheduled_backups(directory)
+                    if path.name <= target.name and is_protected_backup(path)]
         for old in retained[keep:]:
             old.unlink(missing_ok=True)
         return target

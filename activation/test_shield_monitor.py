@@ -91,6 +91,34 @@ class ShieldTests(unittest.TestCase):
                 with contextlib.closing(sqlite3.connect(latest)) as db:
                     self.assertEqual(db.execute("SELECT expires FROM members").fetchone(), (2,))
 
+    def test_unsafe_backup_entries_do_not_displace_protected_copies(self):
+        for kind in ("symlink", "directory", "public", "empty"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                source = root / "source.sqlite3"
+                with contextlib.closing(sqlite3.connect(source)) as db:
+                    db.execute("CREATE TABLE members (expires INTEGER)")
+                    db.execute("INSERT INTO members VALUES (9999999999)")
+                    db.commit()
+                folder = root / "backups"
+                previous = m.backup(source, folder, keep=2)
+                previous = previous.rename(folder / "ledger-20000101T000000000000Z.sqlite3")
+                unsafe = folder / "ledger-20000102T000000000000Z.sqlite3"
+                if kind == "symlink":
+                    unsafe.symlink_to(source)
+                elif kind == "directory":
+                    unsafe.mkdir()
+                else:
+                    unsafe.write_bytes(b"fixture" if kind == "public" else b"")
+                    unsafe.chmod(0o644 if kind == "public" else 0o600)
+                original = source.read_bytes()
+
+                latest = m.backup(source, folder, keep=2)
+                self.assertEqual(set(folder.iterdir()), {previous, latest, unsafe})
+                self.assertEqual(m.db_counts(previous), 1)
+                self.assertEqual(m.db_counts(latest), 1)
+                self.assertEqual(source.read_bytes(), original)
+
     def test_backup_freshness_ignores_unrecognized_names(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
