@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from control_status import ledger_summary, health_summary, render_status
+from control_status import CHECKS, ledger_summary, health_summary, render_status
 from server import Ledger
 
 
@@ -59,6 +59,41 @@ class ControlStatusTests(unittest.TestCase):
         for age in (241, -1):
             self.assertEqual(health_summary(self.health_file(age), self.now)["state"], "stale")
         self.assertIsNone(health_summary(self.health_file(checks={"activation_service": True}), self.now))
+
+    def test_green_status_requires_complete_boolean_checks(self):
+        healthy = dict.fromkeys(CHECKS, True)
+        path = self.health_file(checks=healthy)
+        self.assertEqual(health_summary(path, self.now)["state"], "OK")
+        for key in ("sync_last_result", "sync_timer", "backup_recent_protected"):
+            incomplete = {name: value for name, value in healthy.items() if name != key}
+            with self.subTest(key=key):
+                self.assertIsNone(health_summary(self.health_file(checks=incomplete), self.now))
+                incomplete[key] = "success"
+                self.assertIsNone(health_summary(self.health_file(checks=incomplete), self.now))
+                incomplete[key] = False
+                self.assertEqual(
+                    health_summary(self.health_file(checks=incomplete), self.now)["state"], "DEGRADED"
+                )
+
+    def test_recent_copy_does_not_make_old_observations_fresh(self):
+        path = self.health_file(checks=dict.fromkeys(CHECKS, True))
+        report = json.loads(path.read_text())
+        def store(endpoint_timestamp, started_timestamp):
+            report["endpoint_reachability"] = {"checked_at_unix": endpoint_timestamp}
+            report["observation_started_unix_ns"] = started_timestamp
+            path.write_text(json.dumps(report))
+            os.utime(path, (self.now, self.now))
+
+        store(self.now - 241, (self.now - 241) * 1_000_000_000)
+        self.assertEqual(health_summary(path, self.now)["state"], "stale")
+        store(self.now, (self.now - 241) * 1_000_000_000)
+        self.assertEqual(health_summary(path, self.now)["state"], "stale")
+        store(self.now, (self.now - 30) * 1_000_000_000)
+        self.assertEqual(health_summary(path, self.now)["age_seconds"], 30)
+        store(self.now, (self.now + 1) * 1_000_000_000)
+        self.assertIsNone(health_summary(path, self.now))
+        store(self.now + 1, self.now * 1_000_000_000)
+        self.assertEqual(health_summary(path, self.now)["state"], "stale")
 
     def test_unsafe_or_oversized_health_rejected(self):
         path = self.health_file()
