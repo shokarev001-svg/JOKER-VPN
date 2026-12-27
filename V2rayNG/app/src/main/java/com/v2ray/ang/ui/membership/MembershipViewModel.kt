@@ -83,18 +83,21 @@ class MembershipController(private val source: MembershipSource, private val sco
         mutableState.value = MembershipUiState(true, loading = true)
         scope.launch {
             try {
+                if (action is MembershipAction.RefreshProfile) {
+                    mutableState.value = refreshProfile(action.name, preserveSavedProfile)
+                    return@launch
+                }
                 val membership = if (action is MembershipAction.PrepareProfile) source.prepareProfile(action.name) else source.fetch(key)
-                if (profileName != null && membership.status == "active") {
-                    // Refresh the complete authenticated profile, not only the remaining days.
-                    // If retrieval fails, preserve the confirmed entitlement and existing profile.
-                    // Neither refresh nor retry requires another voucher.
+                if (redemption != null && profileName != null && membership.status == "active") {
+                    // Redemption and profile retrieval remain separate. A failed
+                    // profile request must not conceal a successful redemption.
                     try {
                         val prepared = source.prepareProfile(profileName)
                         mutableState.value = MembershipUiState(true, membership = prepared,
                             profileSaved = prepared.status == "active")
                     } catch (error: MembershipException) {
                         mutableState.value = MembershipUiState(true, membership = membership,
-                            error = error.reason, profileSaved = preserveSavedProfile)
+                            error = error.reason)
                     }
                 } else {
                     mutableState.value = MembershipUiState(true, membership = membership,
@@ -108,6 +111,23 @@ class MembershipController(private val source: MembershipSource, private val sco
             }
         }
     }
+
+    private suspend fun refreshProfile(name: String, preserveSavedProfile: Boolean): MembershipUiState {
+        return try {
+            val membership = source.prepareProfile(name)
+            MembershipUiState(true, membership = membership, profileSaved = membership.status == "active")
+        } catch (error: MembershipException) {
+            // Profile or storage failures can leave the subscription valid.
+            // A network timeout should not trigger a second request.
+            if (error.reason != MembershipError.PROFILE_UNAVAILABLE && error.reason != MembershipError.STORAGE) {
+                throw error
+            }
+            val membership = source.fetch()
+            MembershipUiState(true, membership = membership, error = error.reason,
+                profileSaved = preserveSavedProfile && membership.status == "active")
+        }
+    }
+
     private fun onRecovery(action: MembershipAction) {
         val previous = state.value.copy(recoveryCode = null)
         if (!recoveryConfigured) {
