@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import patch
 
 import shield_monitor as m
+from restore_check import verify_backup
+from server import Ledger
 
 
 class ShieldTests(unittest.TestCase):
@@ -32,6 +34,40 @@ class ShieldTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM members").fetchone(), (1,))
             self.assertEqual(source.read_bytes(), original)
             self.assertEqual(m.db_counts(source), 1)
+
+    def test_scheduled_backup_restores_committed_wal_and_rejects_stale_membership(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / "source.sqlite3"
+            ledger = Ledger(source)
+            source.chmod(0o600)
+            original_owner, new_owner = "a" * 64, "b" * 64
+            ledger.status(original_owner, ledger.issue(7))
+            folder = root / "backups"
+
+            # Pin a read snapshot so the transfer is committed to the WAL
+            # but has not reached the main file when SHIELD takes the copy.
+            with ledger.connect() as wal_connection:
+                self.assertEqual(wal_connection.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+                stale = m.backup(source, folder, keep=2)
+                wal_connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                wal_connection.execute("BEGIN")
+                wal_connection.execute("SELECT COUNT(*) FROM members").fetchone()
+                before_transfer = source.read_bytes()
+                self.assertTrue(ledger.transfer_membership(ledger.digest(original_owner), ledger.digest(new_owner)))
+                self.assertEqual(source.read_bytes(), before_transfer)
+                self.assertGreater((root / "source.sqlite3-wal").stat().st_size, 0)
+                current = m.backup(source, folder, keep=2)
+                current_bytes = current.read_bytes()
+                stale_bytes = stale.read_bytes()
+
+                with self.assertRaisesRegex(ValueError, "security state differs"):
+                    verify_backup(stale, reference=source)
+                verify_backup(current, reference=source)
+
+                self.assertEqual(source.read_bytes(), before_transfer)
+                self.assertEqual(current.read_bytes(), current_bytes)
+                self.assertEqual(stale.read_bytes(), stale_bytes)
 
     def test_backup_retention_ignores_unrecognized_and_future_files(self):
         with tempfile.TemporaryDirectory() as work:
