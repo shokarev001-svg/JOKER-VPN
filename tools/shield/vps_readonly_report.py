@@ -130,7 +130,8 @@ def load_health(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as handle:
         meta = os.fstat(handle.fileno())
-        if not stat.S_ISREG(meta.st_mode) or not 2 <= meta.st_size <= MAX_HEALTH_BYTES:
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o077
+                or not 2 <= meta.st_size <= MAX_HEALTH_BYTES):
             raise ValueError("unsafe shield health file")
         raw = handle.read(MAX_HEALTH_BYTES + 1)
     if len(raw) > MAX_HEALTH_BYTES:
@@ -244,6 +245,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "recent-copy.json"
             copy.write_text(json.dumps(health), encoding="utf-8")
+            copy.chmod(0o600)
             self.assertEqual(classify_shield_health("active", load_health(copy), now=1241),
                              "stale_monitor_evidence")
         self.assertEqual(classify_shield_health("active", health, now=999),
@@ -330,6 +332,7 @@ class Tests(unittest.TestCase):
             root = Path(directory)
             regular = root / "health.json"
             regular.write_text("{}", encoding="utf-8")
+            regular.chmod(0o600)
             self.assertEqual(load_health(regular), {})
             link = root / "link"
             link.symlink_to(regular)
@@ -342,6 +345,18 @@ class Tests(unittest.TestCase):
             regular.write_bytes(b"x" * (MAX_HEALTH_BYTES + 1))
             with self.assertRaises(ValueError):
                 load_health(regular)
+
+    def test_health_file_requires_owner_only_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "health.json"
+            path.write_text('{"status":"OK"}', encoding="utf-8")
+            for mode in (0o640, 0o644, 0o620, 0o666):
+                with self.subTest(mode=mode):
+                    path.chmod(mode)
+                    with self.assertRaises(ValueError):
+                        load_health(path)
+            path.chmod(0o600)
+            self.assertEqual(load_health(path), {"status": "OK"})
 
     @patch(__name__ + ".run", return_value=(None, "private"))
     def test_report(self, _):
