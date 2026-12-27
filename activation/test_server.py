@@ -1,12 +1,15 @@
 import concurrent.futures
+import contextlib
 import tempfile
 import unittest
 import http.client
+import io
 import json
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from server import DAY, Ledger, Rejected, handler
+from unittest.mock import patch
+from server import ActivationHTTPServer, DAY, Ledger, Rejected, handler
 
 
 class LedgerTest(unittest.TestCase):
@@ -73,6 +76,35 @@ class LedgerTest(unittest.TestCase):
         data = Path(self.ledger.path).read_bytes()
         self.assertNotIn(key.encode(), data)
         self.assertNotIn(self.token.encode(), data)
+
+    def test_request_errors_do_not_log_peer_or_exception_and_next_request_works(self):
+        with ActivationHTTPServer(("127.0.0.1", 0), handler(self.ledger)) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+
+            def request():
+                with contextlib.closing(http.client.HTTPConnection(*server.server_address, timeout=2)) as conn:
+                    conn.request("POST", "/v1/status", "{}", {"Authorization": "Bearer " + self.token})
+                    response = conn.getresponse()
+                    return response.status, json.loads(response.read())
+
+            journal = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(journal):
+                    with patch.object(self.ledger, "status", side_effect=[
+                        ConnectionResetError("synthetic disconnect detail"),
+                        RuntimeError("synthetic internal detail"),
+                    ]):
+                        for _ in range(2):
+                            with self.assertRaises(http.client.RemoteDisconnected):
+                                request()
+                    status, payload = request()
+                self.assertEqual(status, 200)
+                self.assertEqual(payload["status"], "inactive")
+                self.assertEqual(journal.getvalue(), "ACTIVATION_REQUEST_FAILED\n")
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_http_contract_and_lost_response_retry(self):
         server = ThreadingHTTPServer(('127.0.0.1', 0), handler(self.ledger))
