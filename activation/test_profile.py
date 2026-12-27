@@ -1,15 +1,17 @@
 import base64
 import copy
+from contextlib import contextmanager
 import http.client
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import threading
 import unittest
-from http.server import ThreadingHTTPServer
 
-from configure_endpoint import public_endpoint
-from server import DAY, Ledger, ProfileUnavailable, validate_endpoint, handler
+from configure_endpoint import profile_report, public_endpoint, read_member_rows
+from server import ActivationHTTPServer, DAY, Ledger, ProfileUnavailable, validate_endpoint, handler
+from vpn_sync import SyncError, Xray, reconcile
 
 ENDPOINT = {'host': '8.8.8.8', 'port': 443, 'network': 'tcp', 'security': 'reality',
             'sni': 'www.example.com', 'short_id': '0123456789abcdef',
@@ -39,6 +41,86 @@ class ProfileTest(unittest.TestCase):
         self.assertNotIn(self.token, json.dumps(first))
         self.assertNotIn(key, json.dumps(first))
         self.assertNotIn('privateKey', json.dumps(first))
+
+    def test_http_profile_status_recovers_after_ledger_contention(self):
+        self.ledger.status(self.token, self.ledger.issue(1))
+        connect = self.ledger.connect
+
+        @contextmanager
+        def connect_without_wait():
+            with connect() as db:
+                db.execute("PRAGMA busy_timeout=0")
+                yield db
+
+        self.ledger.connect = connect_without_wait
+        payload = {'include_profile': True}
+        with self.activation_http() as request:
+            code, previous = request(payload, self.token)
+            self.assertEqual(code, 200)
+            self.assertEqual(previous['status'], 'active')
+            self.assertIsNotNone(previous['vpn'])
+
+            with connect() as writer:
+                writer.execute("BEGIN EXCLUSIVE")
+                self.assertEqual(request(payload, self.token), (503, {'error': 'temporarily_unavailable'}))
+            self.assertEqual(request(payload, self.token), (200, previous))
+
+            with connect() as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                writer.execute("UPDATE members SET expires = ? WHERE token_hash = ?",
+                               (self.now, self.ledger.digest(self.token)))
+                self.assertEqual(request(payload, self.token), (200, previous))
+
+            code, current = request(payload, self.token)
+            self.assertEqual(code, 200)
+            self.assertEqual(current['status'], 'expired')
+            self.assertIsNone(current['vpn'])
+
+    def test_activated_profile_stays_stable_during_xray_sync_failure_and_retry(self):
+        config = {'inbounds': [{
+            'tag': 'joker-vless', 'protocol': 'vless', 'port': 443,
+            'streamSettings': {'network': 'tcp', 'security': 'reality'},
+            'settings': {'clients': [{'flow': ENDPOINT['flow']}]},
+        }]}
+        runtime = {'users': []}
+        accept_add = False
+
+        def run_xray(args, *, input, **kwargs):
+            if args[4] == 'cat':
+                return subprocess.CompletedProcess(args, 0, json.dumps(config), '')
+            if args[6] == 'inbounduser':
+                return subprocess.CompletedProcess(args, 0, json.dumps(runtime), '')
+            self.assertEqual(args[6], 'adu')
+            if accept_add:
+                client = json.loads(input)['inbounds'][0]['settings']['clients'][0]
+                runtime['users'].append({'email': client['email'], 'account': {
+                    '_TypedMessage_': 'xray.proxy.vless.Account',
+                    'id': client['id'], 'flow': client['flow'],
+                }})
+            # A zero exit code alone is not evidence that Xray added the client.
+            return subprocess.CompletedProcess(args, 0, '', '')
+
+        def diagnostic():
+            return profile_report(ENDPOINT, ENDPOINT, read_member_rows(self.ledger.path), runtime, self.now)
+
+        xray = Xray(run_xray)
+        with self.activation_http() as request:
+            code, activation = request({'key': self.ledger.issue(1)}, self.token, '/v1/redeem')
+            self.assertEqual((code, activation['status']), (200, 'active'))
+            code, initial = request({'include_profile': True}, self.token)
+            self.assertEqual(code, 200)
+            self.assertIsNotNone(initial['vpn'])
+            self.assertEqual(diagnostic()['missing'], 1)
+
+            with self.assertRaisesRegex(SyncError, 'Reconciliation not confirmed'):
+                reconcile(self.ledger.path, xray, apply=True, clock=self.ledger.clock)
+            self.assertEqual(diagnostic()['result'], 'MISMATCH')
+
+            accept_add = True
+            summary = reconcile(self.ledger.path, xray, apply=True, clock=self.ledger.clock)
+            self.assertTrue(summary['verified'])
+            self.assertEqual(diagnostic()['result'], 'PARAMETERS_MATCH')
+            self.assertEqual(request({'include_profile': True}, self.token), (200, initial))
 
     def test_expiry_hides_profile_and_renewal_retains_identity(self):
         self.ledger.status(self.token, self.ledger.issue(1))
@@ -81,9 +163,9 @@ class ProfileTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             public_endpoint(malformed, ENDPOINT['host'], derive)
 
-    def test_http_profile_contract_and_legacy_requests(self):
-        self.ledger.status(self.token, self.ledger.issue(1))
-        server = ThreadingHTTPServer(('127.0.0.1', 0), handler(self.ledger))
+    @contextmanager
+    def activation_http(self):
+        server = ActivationHTTPServer(('127.0.0.1', 0), handler(self.ledger))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         def request(payload, token=None, path='/v1/status'):
@@ -91,13 +173,25 @@ class ProfileTest(unittest.TestCase):
             headers = {'Content-Type': 'application/json'}
             if token is not None:
                 headers['Authorization'] = 'Bearer ' + token
-            conn.request('POST', path, json.dumps(payload), headers)
-            response = conn.getresponse()
-            result = response.status, json.loads(response.read())
-            self.assertEqual(response.getheader('Cache-Control'), 'no-store')
-            conn.close()
-            return result
+            try:
+                conn.request('POST', path, json.dumps(payload), headers)
+                response = conn.getresponse()
+                result = response.status, json.loads(response.read())
+                self.assertEqual(response.getheader('Cache-Control'), 'no-store')
+                return result
+            finally:
+                conn.close()
+
         try:
+            yield request
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_http_profile_contract_and_legacy_requests(self):
+        self.ledger.status(self.token, self.ledger.issue(1))
+        with self.activation_http() as request:
             self.assertEqual(request({'include_profile': True})[0], 401)
             self.assertNotIn('vpn', request({}, self.token)[1])
             self.assertEqual(request({'include_profile': True}, self.token)[1]['vpn']['schema'], 1)
@@ -106,7 +200,3 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(request({'include_profile': True}, self.token, '/v1/redeem')[0], 400)
             self.ledger.endpoint = None
             self.assertEqual(request({'include_profile': True}, self.token), (503, {'error': 'profile_unavailable'}))
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join()
