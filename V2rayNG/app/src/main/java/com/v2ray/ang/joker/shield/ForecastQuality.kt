@@ -168,7 +168,10 @@ internal object ForecastQuality {
         val observedPressure = pairs.count { it.actual >= 85 }
         val missedPressure = pairs.count { it.actual >= 85 && it.predicted < 80 }
         val falseWarnings = pairs.count { it.actual < 80 && it.predicted >= 80 }
-        val state = if (missedPressure == 0 && baseline - error >= 2.0 && error <= baseline * 0.8 && error <= 10.0)
+        val baselineFalseWarnings = pairs.count { it.actual < 80 && it.baseline >= 80 }
+        // Low numeric error alone does not justify more false warnings than persistence.
+        val state = if (missedPressure == 0 && falseWarnings <= baselineFalseWarnings &&
+            baseline - error >= 2.0 && error <= baseline * 0.8 && error <= 10.0)
             State.ADVISORY_ONLY else State.BELOW_BASELINE
         return Result(state, error, baseline, observedPressure, missedPressure, falseWarnings)
     }

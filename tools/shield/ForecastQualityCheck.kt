@@ -41,6 +41,13 @@ fun main() {
     check(warned.observedPressure == 1 && warned.missedPressure == 0 && warned.falseWarnings == 0); checks++
     val falseAlarm = ForecastQuality.evaluate(pairs.dropLast(1) + pairs.last().copy(actual = 79, predicted = 80))
     check(falseAlarm.observedPressure == 0 && falseAlarm.missedPressure == 0 && falseAlarm.falseWarnings == 1); checks++
+    check(falseAlarm.state == below); checks++
+    val noisyPairs = pairs.map { it.copy(predicted = 80, actual = 79) }
+    val noisy = ForecastQuality.evaluate(noisyPairs)
+    check(noisy.state == below && noisy.forecastMae == 1.0 && noisy.baselineMae == 39.0 &&
+        noisy.falseWarnings == noisyPairs.size); checks++
+    verify(noisyPairs.map { it.copy(predicted = 79) }, ForecastQuality.State.ADVISORY_ONLY)
+    verify(noisyPairs.map { it.copy(baseline = 99) }, ForecastQuality.State.ADVISORY_ONLY)
     val borderline = ForecastQuality.evaluate(pairs.dropLast(1) + pairs.last().copy(actual = 80, predicted = 80))
     check(borderline.falseWarnings == 0); checks++
     check(quiet.pressureEvidence == ForecastQuality.PressureEvidence.NO_EVENTS); checks++
