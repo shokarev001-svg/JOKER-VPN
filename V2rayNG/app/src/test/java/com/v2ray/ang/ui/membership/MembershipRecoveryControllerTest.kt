@@ -13,17 +13,16 @@ class MembershipRecoveryControllerTest {
         var calls = 0
         var profileCalls = 0
         var redemptionCalls = 0
-        var profileFailure = false
-        var fetchFailure = false
+        var statusCalls = 0
+        var profileFailure: MembershipError? = null
         var loseResponse = false
         override suspend fun fetch(key: String?): Membership {
-            if (key != null) redemptionCalls++
-            if (fetchFailure) throw MembershipException(MembershipError.NETWORK)
+            if (key == null) statusCalls++ else redemptionCalls++
             return membership
         }
         override suspend fun prepareProfile(name: String): Membership {
             profileCalls++
-            if (profileFailure) throw MembershipException(MembershipError.PROFILE_UNAVAILABLE)
+            profileFailure?.let { throw MembershipException(it) }
             return membership
         }
         override suspend fun issueRecoveryCode() = "JOKER-R-" + "A".repeat(64)
@@ -42,6 +41,7 @@ class MembershipRecoveryControllerTest {
             val controller = MembershipController(source, scope)
             controller.onAction(MembershipAction.RefreshProfile("JOKER"))
             assertEquals(1, source.profileCalls)
+            assertEquals(0, source.statusCalls)
             assertEquals(0, source.redemptionCalls)
             assertEquals(Membership("active", 7), controller.state.value.membership)
             assertTrue(controller.state.value.profileSaved)
@@ -55,14 +55,15 @@ class MembershipRecoveryControllerTest {
             val controller = MembershipController(source, scope)
             controller.onAction(MembershipAction.RefreshProfile("JOKER"))
             assertTrue(controller.state.value.profileSaved)
-            source.profileFailure = true
+            source.profileFailure = MembershipError.PROFILE_UNAVAILABLE
             controller.onAction(MembershipAction.RefreshProfile("JOKER"))
             assertEquals(Membership("active", 7), controller.state.value.membership)
             assertEquals(MembershipError.PROFILE_UNAVAILABLE, controller.state.value.error)
             assertTrue(controller.state.value.profileSaved)
-            source.profileFailure = false
+            source.profileFailure = null
             controller.onAction(MembershipAction.RefreshProfile("JOKER"))
             assertEquals(3, source.profileCalls)
+            assertEquals(1, source.statusCalls)
             assertTrue(controller.state.value.profileSaved)
             assertEquals(0, source.redemptionCalls)
         } finally { scope.cancel() }
@@ -75,13 +76,13 @@ class MembershipRecoveryControllerTest {
             val controller = MembershipController(source, scope)
             controller.onAction(MembershipAction.RefreshProfile("JOKER"))
             assertTrue(controller.state.value.profileSaved)
-            source.fetchFailure = true
+            source.profileFailure = MembershipError.NETWORK
             controller.onAction(MembershipAction.RefreshProfile("JOKER"))
             assertEquals(MembershipError.NETWORK, controller.state.value.error)
             assertNull(controller.state.value.membership)
             assertTrue(controller.state.value.profileSaved)
-            source.fetchFailure = false
-            source.profileFailure = true
+            assertEquals(0, source.statusCalls)
+            source.profileFailure = MembershipError.PROFILE_UNAVAILABLE
             controller.onAction(MembershipAction.RefreshProfile("JOKER"))
             assertEquals(Membership("active", 7), controller.state.value.membership)
             assertEquals(MembershipError.PROFILE_UNAVAILABLE, controller.state.value.error)
@@ -89,10 +90,26 @@ class MembershipRecoveryControllerTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun storageFailureFetchesOnlyEntitlementAndKeepsConfirmedProfile() {
+        val source = Source().apply { membership = Membership("active", 7) }
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        try {
+            val controller = MembershipController(source, scope)
+            controller.onAction(MembershipAction.RefreshProfile("JOKER"))
+            source.profileFailure = MembershipError.STORAGE
+            controller.onAction(MembershipAction.RefreshProfile("JOKER"))
+            assertEquals(1, source.statusCalls)
+            assertEquals(0, source.redemptionCalls)
+            assertEquals(MembershipError.STORAGE, controller.state.value.error)
+            assertEquals(Membership("active", 7), controller.state.value.membership)
+            assertTrue(controller.state.value.profileSaved)
+        } finally { scope.cancel() }
+    }
+
     @Test fun firstProfileFailureDoesNotInventSavedProfile() {
         val source = Source().apply {
             membership = Membership("active", 7)
-            profileFailure = true
+            profileFailure = MembershipError.PROFILE_UNAVAILABLE
         }
         val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
         try {
@@ -103,14 +120,15 @@ class MembershipRecoveryControllerTest {
         } finally { scope.cancel() }
     }
 
-    @Test fun inactiveOrExpiredRefreshDoesNotRequestProfile() {
+    @Test fun inactiveOrExpiredRefreshNeedsOnlyOneStatusWithProfileRequest() {
         for (status in listOf("inactive", "expired")) {
             val source = Source().apply { membership = Membership(status, 0) }
             val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
             try {
                 val controller = MembershipController(source, scope)
                 controller.onAction(MembershipAction.RefreshProfile("JOKER"))
-                assertEquals(0, source.profileCalls)
+                assertEquals(1, source.profileCalls)
+                assertEquals(0, source.statusCalls)
                 assertFalse(controller.state.value.profileSaved)
                 assertEquals(Membership(status, 0), controller.state.value.membership)
             } finally { scope.cancel() }
