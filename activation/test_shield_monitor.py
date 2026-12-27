@@ -292,6 +292,46 @@ class ShieldTests(unittest.TestCase):
                 self.assertEqual(m.recover_activation(), "cooldown")
                 command.assert_called_once_with("systemctl", "start", "joker-activation.service")
 
+    def test_recovery_cooldown_survives_wall_clock_changes_during_same_boot(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            boot_id = folder / "boot-id"
+            boot_id.write_text("test-boot\n")
+            with (
+                patch.object(m, "STATE", folder),
+                patch.object(m, "BOOT_ID", boot_id, create=True),
+                patch.object(m, "service", return_value="failed"),
+                patch.object(m, "command", return_value=(0, "")) as start,
+                patch.object(m.time, "time", side_effect=[1000, 100000, 900]),
+                patch.object(m.time, "clock_gettime", side_effect=[1000, 1599, 1600]),
+            ):
+                self.assertEqual(m.recover_activation(), "start_requested")
+                self.assertEqual(m.recover_activation(), "cooldown")
+                self.assertEqual(m.recover_activation(), "start_requested")
+                self.assertEqual(start.call_count, 2)
+
+    def test_recovery_respects_wall_marker_after_boot_change(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            boot_id = folder / "boot-id"
+            boot_id.write_text("current-boot\n")
+            (folder / "last-recovery-boot").write_text("previous-boot 5000\n")
+            (folder / "last-recovery").write_text("1200")
+            with (
+                patch.object(m, "STATE", folder),
+                patch.object(m, "BOOT_ID", boot_id),
+                patch.object(m, "service", return_value="failed"),
+                patch.object(m, "command", return_value=(0, "")) as start,
+                patch.object(m.time, "time", side_effect=[1799, 1800]),
+                patch.object(m.time, "clock_gettime", side_effect=[599, 600]),
+            ):
+                self.assertEqual(m.recover_activation(), "cooldown")
+                start.assert_not_called()
+                self.assertEqual(m.recover_activation(), "start_requested")
+                start.assert_called_once_with("systemctl", "start", "joker-activation.service")
+            self.assertEqual((folder / "last-recovery").read_text(), "1800")
+            self.assertEqual((folder / "last-recovery-boot").read_text(), "current-boot 600\n")
+
     def test_recovery_rechecks_local_failure_before_start(self):
         with tempfile.TemporaryDirectory() as work:
             with patch.object(m, "STATE", Path(work)), \

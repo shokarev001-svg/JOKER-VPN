@@ -18,6 +18,8 @@ import time
 
 DB = Path("/var/lib/joker-activation/ledger.sqlite3")
 STATE = Path("/var/lib/joker-shield")
+RECOVERY_COOLDOWN_SECONDS = 600
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 IPS = ("195.133.20.123", "147.45.156.211")
 
 
@@ -156,11 +158,23 @@ def recover_activation():
             if service("joker-activation.service") != "failed":
                 return "failure_no_longer_confirmed"
             marker = STATE / "last-recovery"
-            last = int(marker.read_text()) if marker.exists() else 0
+            boot_marker = STATE / "last-recovery-boot"
+            boot_id = BOOT_ID.read_text().strip()
+            uptime = int(time.clock_gettime(time.CLOCK_BOOTTIME))
             now = int(time.time())
-            if now - last < 600:
+            previous_boot, previous_uptime = (
+                boot_marker.read_text().split() if boot_marker.exists() else (None, None)
+            )
+            if previous_boot == boot_id:
+                elapsed = uptime - int(previous_uptime)
+            else:
+                last = int(marker.read_text()) if marker.exists() else None
+                elapsed = now - last if last is not None else RECOVERY_COOLDOWN_SECONDS
+            if elapsed < RECOVERY_COOLDOWN_SECONDS:
                 return "cooldown"
+            # Retain the wall-clock marker for older installs and boot changes.
             marker.write_text(str(now))
+            boot_marker.write_text(f"{boot_id} {uptime}\n")
             rc, _ = command("systemctl", "start", "joker-activation.service")
             return "start_requested" if rc == 0 else "start_failed"
     except (OSError, ValueError):
